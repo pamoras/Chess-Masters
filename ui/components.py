@@ -1,0 +1,200 @@
+"""Komponen UI reusable: font, easing, panel kaca, teks, dan Button animasi."""
+from __future__ import annotations
+
+import math
+from functools import lru_cache
+
+import pygame
+
+from core.constants import Colors
+
+FONT_STACK = "segoeui,helveticaneue,inter,arial,dejavusans"
+
+
+@lru_cache(maxsize=64)
+def get_font(size: int, bold: bool = False) -> pygame.font.Font:
+    return pygame.font.SysFont(FONT_STACK, size, bold=bold)
+
+
+def clear_caches() -> None:
+    """Bersihkan cache font/sprite (wajib setelah pygame.quit() bila pygame di-init ulang, mis. di tes)."""
+    from animations.effects import make_glow
+    get_font.cache_clear()
+    make_glow.cache_clear()
+
+
+def clamp(v: float, lo: float = 0.0, hi: float = 1.0) -> float:
+    return max(lo, min(hi, v))
+
+
+def lerp(a: float, b: float, t: float) -> float:
+    return a + (b - a) * t
+
+
+def lerp_color(c1, c2, t: float):
+    t = clamp(t)
+    return tuple(int(lerp(a, b, t)) for a, b in zip(c1[:3], c2[:3]))
+
+
+def ease_out_cubic(t: float) -> float:
+    t = clamp(t)
+    return 1 - (1 - t) ** 3
+
+
+def ease_in_out(t: float) -> float:
+    t = clamp(t)
+    return t * t * (3 - 2 * t)
+
+
+def draw_text(surface, text, font, color, pos, anchor="topleft", alpha=255):
+    img = font.render(text, True, color)
+    if alpha < 255:
+        img.set_alpha(int(alpha))
+    rect = img.get_rect(**{anchor: pos})
+    surface.blit(img, rect)
+    return rect
+
+
+def wrap_text(text: str, font: pygame.font.Font, max_width: int) -> list[str]:
+    lines, current = [], ""
+    for word in text.split():
+        trial = f"{current} {word}".strip()
+        if font.size(trial)[0] <= max_width or not current:
+            current = trial
+        else:
+            lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines
+
+
+def draw_glass_panel(surface, rect, radius=22, fill=Colors.SECONDARY_BG, fill_alpha=170,
+                     border=(255, 255, 255), border_alpha=28, border_width=1):
+    layer = pygame.Surface(rect.size, pygame.SRCALPHA)
+    local = layer.get_rect()
+    pygame.draw.rect(layer, (*fill, fill_alpha), local, border_radius=radius)
+    pygame.draw.rect(layer, (*border, border_alpha), local, width=border_width, border_radius=radius)
+    surface.blit(layer, rect.topleft)
+
+
+def draw_soft_shadow(surface, rect, radius=20, spread=14, color=(0, 0, 0), alpha=70):
+    size = (rect.w + spread * 2, rect.h + spread * 2)
+    layer = pygame.Surface(size, pygame.SRCALPHA)
+    steps = 5
+    for i in range(steps):
+        grow = spread * (1 - i / steps)
+        r = pygame.Rect(0, 0, rect.w + grow * 2, rect.h + grow * 2)
+        r.center = (size[0] // 2, size[1] // 2)
+        a = int(alpha * (i + 1) / steps / 2.2)
+        pygame.draw.rect(layer, (*color, a), r, border_radius=int(radius + grow))
+    surface.blit(layer, (rect.x - spread, rect.y - spread))
+
+
+class Button:
+    """Tombol dengan hover scale, transisi warna halus, dan feedback klik (ripple)."""
+
+    def __init__(self, text: str, callback, primary: bool = False, font_size: int = 22):
+        self.text = text
+        self.callback = callback
+        self.primary = primary
+        self.font_size = font_size
+        self.rect = pygame.Rect(0, 0, 320, 54)
+        self.hover = 0.0
+        self.press = 0.0
+        self.pressed = False
+        self.focused = False
+        self.enabled = True
+        self.ripples: list[list[float]] = []  # [x, y, age]
+
+    def set_rect(self, rect: pygame.Rect) -> None:
+        self.rect = rect
+
+    def reset(self) -> None:
+        self.hover = self.press = 0.0
+        self.pressed = False
+        self.ripples.clear()
+
+    def activate(self) -> None:
+        """Dipanggil dari keyboard: beri feedback klik lalu jalankan callback."""
+        self.press = 1.0
+        self.ripples.append([self.rect.w / 2, self.rect.h / 2, 0.0])
+        if self.enabled:
+            self.callback()
+
+    def update(self, dt: float, mouse_pos) -> None:
+        over = self.enabled and self.rect.collidepoint(mouse_pos)
+        target = 1.0 if (over or self.focused) else 0.0
+        self.hover += (target - self.hover) * min(1.0, dt * 14)
+        self.press += ((1.0 if self.pressed else 0.0) - self.press) * min(1.0, dt * 24)
+        for rp in self.ripples:
+            rp[2] += dt
+        self.ripples = [rp for rp in self.ripples if rp[2] < 0.5]
+
+    def handle_event(self, event) -> bool:
+        if not self.enabled:
+            return False
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and self.rect.collidepoint(event.pos):
+            self.pressed = True
+            self.ripples.append([event.pos[0] - self.rect.x, event.pos[1] - self.rect.y, 0.0])
+            return True
+        if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            was_pressed = self.pressed
+            self.pressed = False
+            if was_pressed and self.rect.collidepoint(event.pos):
+                self.callback()
+                return True
+        return False
+
+    def draw(self, surface, alpha: float = 1.0, offset=(0, 0)) -> None:
+        h = ease_in_out(self.hover)
+        scale = 1.0 + 0.035 * h - 0.045 * self.press
+        w, hh = int(self.rect.w * scale), int(self.rect.h * scale)
+        r = pygame.Rect(0, 0, w, hh)
+        r.center = (self.rect.centerx + offset[0], self.rect.centery + offset[1])
+
+        if self.primary:
+            draw_soft_shadow(surface, r, radius=16, spread=18, color=Colors.ACCENT,
+                             alpha=int((50 + 70 * h) * alpha))
+            fill = lerp_color(Colors.ACCENT, Colors.ACCENT_LIGHT, h)
+            border = lerp_color(Colors.ACCENT, Colors.ACCENT_LIGHT, h)
+            text_color = Colors.BACKGROUND
+            fill_alpha = 255
+        else:
+            fill = lerp_color(Colors.SECONDARY_BG, Colors.PANEL_HOVER, h)
+            border = lerp_color((60, 68, 88), Colors.ACCENT, h)
+            text_color = lerp_color(Colors.TEXT_PRIMARY, Colors.ACCENT_LIGHT, h)
+            fill_alpha = 215
+
+        layer = pygame.Surface(r.size, pygame.SRCALPHA)
+        local = layer.get_rect()
+        pygame.draw.rect(layer, (*fill, fill_alpha), local, border_radius=16)
+        pygame.draw.rect(layer, (*border, 255), local, width=1 if not self.primary else 0, border_radius=16)
+
+        # aksen kiri yang tumbuh saat hover (hanya tombol sekunder)
+        if not self.primary and h > 0.02:
+            bar_h = int(local.h * 0.5 * h)
+            bar = pygame.Rect(0, 0, 4, max(2, bar_h))
+            bar.midleft = (0, local.centery)
+            pygame.draw.rect(layer, (*Colors.ACCENT, 255), bar, border_radius=2)
+
+        # ripple klik, dipotong mengikuti bentuk tombol
+        if self.ripples:
+            ripple = pygame.Surface(r.size, pygame.SRCALPHA)
+            for rx, ry, age in self.ripples:
+                p = age / 0.5
+                color = Colors.BACKGROUND if self.primary else Colors.ACCENT
+                pygame.draw.circle(ripple, (*color, int(90 * (1 - p))), (int(rx * scale), int(ry * scale)),
+                                   int(10 + p * r.w * 0.7))
+            mask = pygame.Surface(r.size, pygame.SRCALPHA)
+            pygame.draw.rect(mask, (255, 255, 255, 255), mask.get_rect(), border_radius=16)
+            ripple.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+            layer.blit(ripple, (0, 0))
+
+        font = get_font(self.font_size, bold=self.primary)
+        img = font.render(self.text, True, text_color)
+        layer.blit(img, img.get_rect(center=local.center))
+
+        if alpha < 1.0:
+            layer.set_alpha(int(255 * clamp(alpha)))
+        surface.blit(layer, r.topleft)

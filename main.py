@@ -8,13 +8,19 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import pygame
 
-from core.constants import APP_NAME, FPS, MIN_RESOLUTION, Colors
+from animations.effects import AnimatedBackground
+from animations.transition import FadeTransition
+from core.constants import APP_NAME, FPS, MIN_RESOLUTION
 from core.settings_manager import SettingsManager
+from ui.difficulty_screen import DifficultyScreen
+from ui.main_menu import MainMenu
+from ui.placeholder_screen import PlaceholderScreen
 from ui.screen_manager import ScreenManager
-from ui.splash_screen import SplashScreen
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(name)s | %(message)s")
 log = logging.getLogger("chessmaster")
+
+INPUT_EVENTS = (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP, pygame.KEYDOWN)
 
 
 class App:
@@ -25,9 +31,37 @@ class App:
         self.clock = pygame.time.Clock()
         self.running = True
         self.screen = self._create_display()
+        self.background = AnimatedBackground(self.screen.get_size())
+        self.transition = FadeTransition(0.22)
         self.screens = ScreenManager(self)
-        self.screens.register("splash", SplashScreen(self))
-        self.screens.switch("splash")
+        self._register_screens()
+        self.screens.switch("main_menu")
+
+    def _register_screens(self):
+        s = self.screens
+        s.register("main_menu", MainMenu(self))
+        s.register("difficulty", DifficultyScreen(self))
+        s.register("play_ai", PlaceholderScreen(
+            self, "Play vs AI", "Papan catur dibangun di Tahap 3 dan AI Stockfish di Tahap 5.", "SEGERA HADIR"))
+        s.register("local_mp", PlaceholderScreen(
+            self, "Local Multiplayer", "Mode dua pemain dan Practice Mode dibangun di Tahap 6.", "SEGERA HADIR"))
+        s.register("history", PlaceholderScreen(
+            self, "Game History", "Riwayat permainan dengan SQLite dibangun di Tahap 7.", "SEGERA HADIR"))
+        s.register("settings", PlaceholderScreen(
+            self, "Settings", "Layar pengaturan lengkap dibangun di Tahap 7.", "SEGERA HADIR"))
+
+    # ---------- navigasi ----------
+    def go_to(self, name: str) -> None:
+        if self.settings.get("animation"):
+            self.transition.start(lambda: self.screens.switch(name))
+        else:
+            self.screens.switch(name)
+
+    def quit_with_fade(self) -> None:
+        if self.settings.get("animation"):
+            self.transition.start(self.quit)
+        else:
+            self.quit()
 
     # ---------- display ----------
     def _create_display(self) -> pygame.Surface:
@@ -37,35 +71,48 @@ class App:
             return pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
         return pygame.display.set_mode(res, pygame.RESIZABLE)
 
+    def _on_display_changed(self) -> None:
+        size = self.screen.get_size()
+        self.background.resize(size)
+        self.screens.on_resize(size)
+
     def toggle_fullscreen(self) -> None:
-        new_value = not self.settings.get("fullscreen")
-        self.settings.set("fullscreen", new_value)
+        self.settings.set("fullscreen", not self.settings.get("fullscreen"))
         self.screen = self._create_display()
-        self.screens.on_resize(self.screen.get_size())
+        self._on_display_changed()
 
     def quit(self) -> None:
         self.running = False
 
     # ---------- main loop ----------
+    def frame(self, dt: float) -> None:
+        """Satu frame: input -> update -> draw. Dipisah agar bisa diuji."""
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                self.quit()
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
+                self.toggle_fullscreen()
+            elif event.type == pygame.VIDEORESIZE and not self.settings.get("fullscreen"):
+                w = max(event.w, MIN_RESOLUTION[0])
+                h = max(event.h, MIN_RESOLUTION[1])
+                self.screen = pygame.display.set_mode((w, h), pygame.RESIZABLE)
+                self.settings.set("resolution", [w, h])
+                self._on_display_changed()
+            elif event.type in INPUT_EVENTS and self.transition.blocking:
+                continue  # abaikan input saat fade-out
+            else:
+                self.screens.handle_event(event)
+        self.background.update(dt)
+        self.transition.update(dt)
+        self.screens.update(dt)
+        self.background.draw(self.screen)
+        self.screens.draw(self.screen)
+        self.transition.draw(self.screen)
+        pygame.display.flip()
+
     def run(self) -> None:
         while self.running:
-            dt = self.clock.tick(FPS) / 1000.0
-            for event in pygame.event.get():
-                if event.type == pygame.QUIT:
-                    self.quit()
-                elif event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
-                    self.toggle_fullscreen()
-                elif event.type == pygame.VIDEORESIZE and not self.settings.get("fullscreen"):
-                    w = max(event.w, MIN_RESOLUTION[0])
-                    h = max(event.h, MIN_RESOLUTION[1])
-                    self.screen = pygame.display.set_mode((w, h), pygame.RESIZABLE)
-                    self.settings.set("resolution", [w, h])
-                    self.screens.on_resize((w, h))
-                else:
-                    self.screens.handle_event(event)
-            self.screens.update(dt)
-            self.screens.draw(self.screen)
-            pygame.display.flip()
+            self.frame(self.clock.tick(FPS) / 1000.0)
         pygame.quit()
 
 

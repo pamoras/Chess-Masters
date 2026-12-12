@@ -30,3 +30,6 @@ class Colors:
     TEXT_SECONDARY = hex_to_rgb("#9CA3AF")
     SUCCESS = hex_to_rgb("#4CAF83")
     DANGER = hex_to_rgb("#E56B6F")
+    ACCENT_LIGHT = hex_to_rgb("#E8C57F")
+    ORANGE = hex_to_rgb("#E89A5C")
+    PANEL_HOVER = hex_to_rgb("#232B3F")

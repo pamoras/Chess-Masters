@@ -4,7 +4,7 @@ Aplikasi catur desktop offline (Python + Pygame + python-chess + Stockfish).
 
 ## Status pengembangan
 - [x] Tahap 1: struktur proyek, dependency, konfigurasi Pygame, window
-- [ ] Tahap 2: main menu & navigasi
+- [x] Tahap 2: main menu, navigasi, transisi fade, background animasi, layar Difficulty
 - [ ] Tahap 3: papan catur & aturan
 - [ ] Tahap 4: animasi
 - [ ] Tahap 5: Stockfish AI
@@ -38,5 +38,9 @@ pip install pytest
 python -m pytest tests
 ```
 
-## Kontrol Tahap 1
-`F11` fullscreen, `ESC` keluar, window bisa di-resize (min 1000x640).
+## Kontrol (Tahap 2)
+- Mouse: hover/klik tombol. Keyboard di menu: panah atas/bawah + Enter.
+- `ESC`: kembali ke menu dari sub-layar. `F11`: fullscreen.
+- Difficulty: klik kartu atau panah kiri/kanan; pilihan tersimpan otomatis ke `config/settings.json`.
+- Window bisa di-resize (min 1000x640).
+- Play vs AI, Local Multiplayer, Game History, dan Settings masih layar placeholder sampai tahapnya dibangun.
