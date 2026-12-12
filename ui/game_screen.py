@@ -6,6 +6,7 @@ import math
 import chess
 import pygame
 
+from animations.piece_animation import build_move_animations
 from core.chess_game import ChessGame
 from core.chess_rules import color_name, eval_fraction
 from core.constants import Colors
@@ -41,6 +42,8 @@ class GameScreen(Screen):
         self.pending_t = 0.0
         self.overlay_dismissed = False
         self.overlay_t = 0.0
+        self.over_wait = 0.0
+        self._blur = None
         self._was_over = False
         self._layout_size = None
         self._build_buttons()
@@ -110,6 +113,10 @@ class GameScreen(Screen):
 
     def _reset_view(self):
         self.board.cancel_all()
+        self.board.animator.clear()
+        self.board.hidden_squares = set()
+        self._blur = None
+        self.over_wait = 0.0
         self.overlay_dismissed = False
         self.overlay_t = 0.0
         self._was_over = False
@@ -119,15 +126,25 @@ class GameScreen(Screen):
 
     def undo(self):
         if self.game.can_undo():
-            self.game.undo(1)
+            recs = self.game.undo(1)
             self._restore_clock()
             self._after_change()
+            self._animate(recs[0], reverse=True)
 
     def redo(self):
         if self.game.can_redo():
-            self.game.redo(1)
+            recs = self.game.redo(1)
             self._restore_clock()
             self._after_change()
+            self._animate(recs[0], reverse=False)
+
+    def _animate(self, rec, reverse: bool = False):
+        """Mainkan animasi untuk langkah yang SUDAH diterapkan ke game (visual saja)."""
+        st = self.game.status
+        check_sq = None
+        if not reverse and st.in_check:
+            check_sq = self.game.board.king(self.game.turn)
+        self.board.play(build_move_animations(rec, reverse, check_sq, mate=st.reason == "checkmate"))
 
     def _restore_clock(self):
         snap = self.game.history[-1].clock if self.game.history else (0.0, 0.0)
@@ -151,11 +168,15 @@ class GameScreen(Screen):
             return
         rec.clock = self.clock.snapshot()
         self._after_change()
+        self._animate(rec, reverse=False)
 
     def _after_change(self):
         self.board.cancel_all()
         if not self.game.is_over:
             self.overlay_dismissed = False
+            self.overlay_t = 0.0
+            self.over_wait = 0.0
+            self._blur = None
         self._scroll_history_to_end()
 
     def _dismiss_overlay(self):
@@ -204,6 +225,7 @@ class GameScreen(Screen):
 
     def on_resize(self, size):
         self._layout_size = None
+        self._blur = None
 
     # ---------------------------------------------------------------- input
     def handle_event(self, event):
@@ -258,13 +280,22 @@ class GameScreen(Screen):
             self.clock.tick(dt, self.game.turn)
         if over and not self._was_over:
             self.overlay_t = 0.0
+            self.over_wait = 0.0
             self.overlay_dismissed = False
         self._was_over = over
-        if self.overlay_active:
-            self.overlay_t = min(1.0, self.overlay_t + dt / 0.5)
 
+        self.board.animator.enabled = bool(self.app.settings.get("animation"))
         self.board.interactive = not self.overlay_active
         self.board.update(dt, mp)
+
+        # overlay hasil menunggu animasi langkah terakhir selesai, lalu fade-in
+        if self.overlay_active:
+            self.over_wait = 0.0 if self.board.animating else self.over_wait + dt
+            needed = 0.55 if self.board.animator.enabled else 0.0
+            if self.over_wait >= needed:
+                self.overlay_t = min(1.0, self.overlay_t + dt / 0.6)
+        else:
+            self.over_wait = 0.0
 
         self.hscroll += (self.hscroll_target - self.hscroll) * min(1.0, dt * 12)
         target_eval = eval_fraction(self.game.board, self.game.status)
@@ -289,8 +320,10 @@ class GameScreen(Screen):
         p = ease_out_cubic(clamp(self.enter_t / 0.45))
         self._draw_board_area(surface, p)
         self._draw_panel(surface, p)
-        if self.overlay_active:
+        if self.overlay_active and self.overlay_t > 0:
             self._draw_overlay(surface)
+        else:
+            self._blur = None
 
     def _draw_board_area(self, surface, p):
         draw_soft_shadow(surface, self.frame_rect, radius=22, spread=22, alpha=int(110 * p), hollow=True)
@@ -433,11 +466,26 @@ class GameScreen(Screen):
             pygame.draw.rect(surface, Colors.ACCENT, pygame.Rect(track.x, ty, 3, thumb_h), border_radius=2)
 
     # ---- overlay hasil
+    def _make_blur(self, surface):
+        """Blur cepat: perkecil lalu perbesar (smoothscale) dari snapshot papan saat overlay mulai."""
+        br = self.board.rect
+        snap = surface.subsurface(br).copy()
+        small = pygame.transform.smoothscale(snap, (max(8, br.w // 14), max(8, br.h // 14)))
+        blurred = pygame.transform.smoothscale(small, br.size).convert_alpha()
+        mask = pygame.Surface(br.size, pygame.SRCALPHA)
+        pygame.draw.rect(mask, (255, 255, 255, 255), mask.get_rect(), border_radius=12)
+        blurred.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+        return blurred
+
     def _draw_overlay(self, surface):
         p = ease_out_cubic(self.overlay_t)
         br = self.board.rect
+        if self._blur is None or self._blur.get_size() != br.size:
+            self._blur = self._make_blur(surface)
+        self._blur.set_alpha(int(255 * p))
+        surface.blit(self._blur, br.topleft)
         dim = pygame.Surface(br.size, pygame.SRCALPHA)
-        pygame.draw.rect(dim, (8, 10, 16, int(170 * p)), dim.get_rect(), border_radius=12)
+        pygame.draw.rect(dim, (8, 10, 16, int(150 * p)), dim.get_rect(), border_radius=12)
         surface.blit(dim, br.topleft)
         st = self.game.status
         card = pygame.Rect(0, 0, min(400, br.w - 40), 230)

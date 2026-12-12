@@ -7,6 +7,7 @@ import chess
 import pygame
 
 from animations.effects import make_glow
+from animations.piece_animation import AnimationManager, PIECE_SCALE
 from core.chess_game import ChessGame
 from core.chess_rules import PROMOTION_CHOICES
 from core.constants import ASSETS_DIR, BOARD_THEMES, Colors
@@ -14,7 +15,6 @@ from ui.components import (get_font, clamp, ease_out_back, ease_out_cubic, draw_
                            lerp_color)
 
 DRAG_THRESHOLD = 6
-PIECE_SCALE = 0.94
 PROMO_NAMES = {chess.QUEEN: "Queen", chess.ROOK: "Rook", chess.BISHOP: "Bishop", chess.KNIGHT: "Knight"}
 
 
@@ -52,6 +52,10 @@ class PieceSet:
         surf.blit(img, img.get_rect(center=(128, 128)))
         return surf
 
+    def get_uncached(self, piece: chess.Piece, size: int) -> pygame.Surface:
+        """Sprite baru tiap panggilan (untuk animasi yang ukurannya berubah tiap frame; aman di-set_alpha)."""
+        return pygame.transform.smoothscale(self._load(self.key(piece)), (max(2, size), max(2, size)))
+
     def get(self, piece: chess.Piece, size: int) -> pygame.Surface:
         key = self.key(piece)
         ck = (key, size)
@@ -72,7 +76,8 @@ class ChessBoard:
         self.sq = 64
         self.flipped = False
         self.interactive = True
-        self.hidden_squares: set[int] = set()   # dipakai animasi (Tahap 4) untuk menyembunyikan bidak
+        self.animator = AnimationManager()
+        self.hidden_squares: set[int] = set()   # kotak yang bidaknya sedang digambar oleh animasi
         self.t = 0.0
 
         self.selected: int | None = None
@@ -248,8 +253,20 @@ class ChessBoard:
         return event.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP)
 
     # --------------------------------------------------------------- update
+    @property
+    def animating(self) -> bool:
+        return self.animator.busy()
+
+    def play(self, anims) -> None:
+        """Mulai animasi baru. Animasi sebelumnya langsung diselesaikan agar tidak saling tumpang tindih."""
+        self.animator.clear()
+        self.animator.add(*anims)
+        self.hidden_squares = self.animator.hidden()
+
     def update(self, dt: float, mouse_pos) -> None:
         self.t += dt
+        self.animator.update(dt)
+        self.hidden_squares = self.animator.hidden()
         if self.promotion is not None:
             self.promotion["t"] = min(1.0, self.promotion["t"] + dt / 0.28)
         # kursor tangan saat di atas bidak yang bisa digerakkan
@@ -357,6 +374,9 @@ class ChessBoard:
                 surface.blit(ghost, ghost.get_rect(center=r.center))
             else:
                 surface.blit(sprite, sprite.get_rect(center=r.center))
+
+        self.animator.draw_pieces(surface, self)
+        self.animator.draw_fx(surface, self)
 
         if self.dragging and self.press_sq is not None:
             piece = board.piece_at(self.press_sq)

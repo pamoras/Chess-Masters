@@ -16,6 +16,12 @@ class MoveRecord:
     mover: bool
     captured: chess.Piece | None = None
     clock: tuple[float, float] | None = None  # (detik putih, detik hitam) setelah langkah ini
+    # --- info untuk animasi (diisi saat langkah direkam, sebelum board.push) ---
+    moved: chess.Piece | None = None            # bidak yang berpindah (pion bila promosi)
+    captured_sq: int | None = None              # kotak bidak yang dimakan (beda dengan tujuan pada en passant)
+    rook_move: tuple[int, int] | None = None    # (dari, ke) benteng saat rokade
+    promotion: chess.Piece | None = None        # bidak hasil promosi
+    gives_check: bool = False
 
 
 class ChessGame:
@@ -71,12 +77,25 @@ class ChessGame:
         return self.push(chess.Move.from_uci(uci))
 
     def _record(self, move: chess.Move) -> MoveRecord:
-        mover = self.board.turn
-        if self.board.is_en_passant(move):
+        b = self.board
+        mover = b.turn
+        moved = b.piece_at(move.from_square)
+        captured_sq = None
+        if b.is_en_passant(move):
             captured = chess.Piece(chess.PAWN, not mover)
+            captured_sq = chess.square(chess.square_file(move.to_square), chess.square_rank(move.from_square))
         else:
-            captured = self.board.piece_at(move.to_square)
-        return MoveRecord(move, self.board.san(move), mover, captured)
+            captured = b.piece_at(move.to_square)
+            if captured:
+                captured_sq = move.to_square
+        rook_move = None
+        if b.is_castling(move):
+            rank = chess.square_rank(move.from_square)
+            kingside = chess.square_file(move.to_square) > chess.square_file(move.from_square)
+            rook_move = (chess.square(7 if kingside else 0, rank), chess.square(5 if kingside else 3, rank))
+        promotion = chess.Piece(move.promotion, mover) if move.promotion else None
+        return MoveRecord(move, b.san(move), mover, captured, None, moved, captured_sq, rook_move, promotion,
+                          b.gives_check(move))
 
     # ------------------------------------------------------------ undo / redo
     def can_undo(self, plies: int = 1) -> bool:

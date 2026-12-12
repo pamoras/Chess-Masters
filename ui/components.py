@@ -48,6 +48,11 @@ def ease_out_back(t: float, overshoot: float = 1.70158) -> float:
     return 1 + t * t * ((overshoot + 1) * t + overshoot)
 
 
+def ease_in_out_cubic(t: float) -> float:
+    t = clamp(t)
+    return 4 * t ** 3 if t < 0.5 else 1 - (-2 * t + 2) ** 3 / 2
+
+
 def ease_in_out(t: float) -> float:
     t = clamp(t)
     return t * t * (3 - 2 * t)

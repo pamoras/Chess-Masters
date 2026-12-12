@@ -6,7 +6,7 @@ Aplikasi catur desktop offline (Python + Pygame + python-chess + Stockfish).
 - [x] Tahap 1: struktur proyek, dependency, konfigurasi Pygame, window
 - [x] Tahap 2: main menu, navigasi, transisi fade, background animasi, layar Difficulty
 - [x] Tahap 3: papan catur interaktif & seluruh aturan (python-chess)
-- [ ] Tahap 4: animasi
+- [x] Tahap 4: animasi perpindahan, capture, check, castling, promosi, dan overlay hasil
 - [ ] Tahap 5: Stockfish AI
 - [ ] Tahap 6: Local Multiplayer & Practice
 - [ ] Tahap 7: Game History, SQLite, Settings
@@ -56,5 +56,17 @@ Menu **Local Multiplayer** membuka layar game (dua pemain, satu komputer).
 - Bar evaluasi di kiri papan saat ini berbasis **material**; diganti evaluasi Stockfish di Tahap 5.
 - Jam adalah hitung-maju (waktu yang dipakai tiap pemain) dan ikut dikembalikan saat Undo.
 - Hint dan Settings dalam game aktif di Tahap 5 dan 7.
+
+## Animasi (Tahap 4)
+Semua animasi hanya lapisan visual: status permainan berubah seketika dan sudah tervalidasi sebelum animasi dimulai,
+jadi langkah berikutnya, Undo, atau New Game tidak pernah menunggu animasi.
+- Perpindahan bidak dengan easing, sedikit terangkat + bayangan (kuda lebih tinggi). Durasi mengikuti jarak.
+- Capture: bidak yang dimakan memudar sambil membesar, plus cincin dan percikan di kotak tujuan.
+- Castling: raja dan benteng bergerak bersamaan. En passant memudarkan pion yang benar (bukan di kotak tujuan).
+- Promosi: modal popup, lalu pion berubah menjadi bidak baru dengan efek pop.
+- Check: raja berkedip merah dan memancarkan riak (3 riak saat checkmate).
+- Undo/Redo dianimasikan mundur/maju (bidak termakan muncul kembali dengan fade-in).
+- Hasil permainan: overlay muncul setelah animasi terakhir selesai, dengan efek blur + fade.
+- Matikan semua animasi lewat `"animation": false` di `config/settings.json` (toggle di layar Settings pada Tahap 7).
 
 Aset bidak: lihat `assets/pieces/LICENSES.md` (cburnett GPLv2+, chessnut Apache 2.0).
