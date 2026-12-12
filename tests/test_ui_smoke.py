@@ -47,7 +47,7 @@ def test_menu_starts_and_renders(app):
 
 def test_navigation_to_every_screen_and_back(app):
     menu = app.screens.screens["main_menu"]
-    for idx, name in enumerate(["play_ai", "local_mp", "difficulty", "history", "settings"]):
+    for idx, name in enumerate(["play_ai", "game", "difficulty", "history", "settings"]):
         run(app, 0.3)
         click(app, menu.buttons[idx].rect.center)
         run(app, 0.6)

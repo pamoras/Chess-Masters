@@ -13,6 +13,7 @@ from animations.transition import FadeTransition
 from core.constants import APP_NAME, FPS, MIN_RESOLUTION
 from core.settings_manager import SettingsManager
 from ui.difficulty_screen import DifficultyScreen
+from ui.game_screen import GameScreen
 from ui.main_menu import MainMenu
 from ui.placeholder_screen import PlaceholderScreen
 from ui.screen_manager import ScreenManager
@@ -43,19 +44,26 @@ class App:
         s.register("difficulty", DifficultyScreen(self))
         s.register("play_ai", PlaceholderScreen(
             self, "Play vs AI", "Papan catur dibangun di Tahap 3 dan AI Stockfish di Tahap 5.", "SEGERA HADIR"))
-        s.register("local_mp", PlaceholderScreen(
-            self, "Local Multiplayer", "Mode dua pemain dan Practice Mode dibangun di Tahap 6.", "SEGERA HADIR"))
+        s.register("game", GameScreen(self))
         s.register("history", PlaceholderScreen(
             self, "Game History", "Riwayat permainan dengan SQLite dibangun di Tahap 7.", "SEGERA HADIR"))
         s.register("settings", PlaceholderScreen(
             self, "Settings", "Layar pengaturan lengkap dibangun di Tahap 7.", "SEGERA HADIR"))
 
     # ---------- navigasi ----------
-    def go_to(self, name: str) -> None:
-        if self.settings.get("animation"):
-            self.transition.start(lambda: self.screens.switch(name))
-        else:
+    def go_to(self, name: str, setup=None) -> None:
+        """Pindah layar dengan fade. `setup` dijalankan tepat saat layar diganti (layar gelap)."""
+        def swap():
+            if setup:
+                setup()
             self.screens.switch(name)
+        if self.settings.get("animation"):
+            self.transition.start(swap)
+        else:
+            swap()
+
+    def start_game(self, mode: str, **kwargs) -> None:
+        self.go_to("game", setup=lambda: self.screens.screens["game"].configure(mode, **kwargs))
 
     def quit_with_fade(self) -> None:
         if self.settings.get("animation"):

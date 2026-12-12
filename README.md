@@ -5,7 +5,7 @@ Aplikasi catur desktop offline (Python + Pygame + python-chess + Stockfish).
 ## Status pengembangan
 - [x] Tahap 1: struktur proyek, dependency, konfigurasi Pygame, window
 - [x] Tahap 2: main menu, navigasi, transisi fade, background animasi, layar Difficulty
-- [ ] Tahap 3: papan catur & aturan
+- [x] Tahap 3: papan catur interaktif & seluruh aturan (python-chess)
 - [ ] Tahap 4: animasi
 - [ ] Tahap 5: Stockfish AI
 - [ ] Tahap 6: Local Multiplayer & Practice
@@ -43,4 +43,18 @@ python -m pytest tests
 - `ESC`: kembali ke menu dari sub-layar. `F11`: fullscreen.
 - Difficulty: klik kartu atau panah kiri/kanan; pilihan tersimpan otomatis ke `config/settings.json`.
 - Window bisa di-resize (min 1000x640).
-- Play vs AI, Local Multiplayer, Game History, dan Settings masih layar placeholder sampai tahapnya dibangun.
+- Play vs AI, Game History, dan Settings masih layar placeholder sampai tahapnya dibangun.
+
+## Papan catur (Tahap 3)
+Menu **Local Multiplayer** membuka layar game (dua pemain, satu komputer).
+- Gerakkan bidak dengan klik bidak lalu klik tujuan, atau drag-and-drop. Klik kanan membatalkan pilihan.
+- Pion yang sampai baris terakhir membuka modal pilihan Queen/Rook/Bishop/Knight (ESC membatalkan).
+- Undo/Redo: tombol, atau `Ctrl+Z` / `Ctrl+Y`. Flip papan: tombol atau `F`. Menu: tombol atau `ESC`.
+- New Game, Restart, Resign, dan Menu meminta konfirmasi (klik dua kali) bila ada permainan berjalan.
+- Permainan berakhir otomatis pada checkmate, stalemate, insufficient material, threefold repetition,
+  dan aturan 50 langkah (otomatis, tanpa klaim). Resign juga mengakhiri permainan.
+- Bar evaluasi di kiri papan saat ini berbasis **material**; diganti evaluasi Stockfish di Tahap 5.
+- Jam adalah hitung-maju (waktu yang dipakai tiap pemain) dan ikut dikembalikan saat Undo.
+- Hint dan Settings dalam game aktif di Tahap 5 dan 7.
+
+Aset bidak: lihat `assets/pieces/LICENSES.md` (cburnett GPLv2+, chessnut Apache 2.0).

@@ -18,9 +18,11 @@ def get_font(size: int, bold: bool = False) -> pygame.font.Font:
 
 def clear_caches() -> None:
     """Bersihkan cache font/sprite (wajib setelah pygame.quit() bila pygame di-init ulang, mis. di tes)."""
-    from animations.effects import make_glow
+    from animations.effects import make_glow, make_glow_add
     get_font.cache_clear()
     make_glow.cache_clear()
+    make_glow_add.cache_clear()
+    _SURF_CACHE.clear()
 
 
 def clamp(v: float, lo: float = 0.0, hi: float = 1.0) -> float:
@@ -39,6 +41,11 @@ def lerp_color(c1, c2, t: float):
 def ease_out_cubic(t: float) -> float:
     t = clamp(t)
     return 1 - (1 - t) ** 3
+
+
+def ease_out_back(t: float, overshoot: float = 1.70158) -> float:
+    t = clamp(t) - 1
+    return 1 + t * t * ((overshoot + 1) * t + overshoot)
 
 
 def ease_in_out(t: float) -> float:
@@ -69,26 +76,69 @@ def wrap_text(text: str, font: pygame.font.Font, max_width: int) -> list[str]:
     return lines
 
 
+_SURF_CACHE: dict = {}
+
+
+def _cached(key, builder):
+    surf = _SURF_CACHE.get(key)
+    if surf is None:
+        if len(_SURF_CACHE) > 200:
+            _SURF_CACHE.clear()
+        surf = _SURF_CACHE[key] = builder()
+    return surf
+
+
+def blit_ring(dst, src, topleft, t: int) -> None:
+    """Blit hanya cincin tepi setebal t piksel (bagian tengah dilewati karena tertutup objek lain)."""
+    w, h = src.get_size()
+    x, y = topleft
+    if w <= 2 * t or h <= 2 * t:
+        dst.blit(src, topleft)
+        return
+    dst.blit(src, (x, y), (0, 0, w, t))
+    dst.blit(src, (x, y + h - t), (0, h - t, w, t))
+    dst.blit(src, (x, y + t), (0, t, t, h - 2 * t))
+    dst.blit(src, (x + w - t, y + t), (w - t, t, t, h - 2 * t))
+
+
 def draw_glass_panel(surface, rect, radius=22, fill=Colors.SECONDARY_BG, fill_alpha=170,
-                     border=(255, 255, 255), border_alpha=28, border_width=1):
-    layer = pygame.Surface(rect.size, pygame.SRCALPHA)
-    local = layer.get_rect()
-    pygame.draw.rect(layer, (*fill, fill_alpha), local, border_radius=radius)
-    pygame.draw.rect(layer, (*border, border_alpha), local, width=border_width, border_radius=radius)
-    surface.blit(layer, rect.topleft)
+                     border=(255, 255, 255), border_alpha=28, border_width=1, ring: int = 0):
+    key = ("glass", rect.size, radius, tuple(fill), int(fill_alpha), tuple(border), int(border_alpha), border_width)
+
+    def build():
+        layer = pygame.Surface(rect.size, pygame.SRCALPHA)
+        local = layer.get_rect()
+        pygame.draw.rect(layer, (*fill, int(fill_alpha)), local, border_radius=radius)
+        pygame.draw.rect(layer, (*border, int(border_alpha)), local, width=border_width, border_radius=radius)
+        return layer
+
+    layer = _cached(key, build)
+    if ring:
+        blit_ring(surface, layer, rect.topleft, ring)
+    else:
+        surface.blit(layer, rect.topleft)
 
 
-def draw_soft_shadow(surface, rect, radius=20, spread=14, color=(0, 0, 0), alpha=70):
-    size = (rect.w + spread * 2, rect.h + spread * 2)
-    layer = pygame.Surface(size, pygame.SRCALPHA)
-    steps = 5
-    for i in range(steps):
-        grow = spread * (1 - i / steps)
-        r = pygame.Rect(0, 0, rect.w + grow * 2, rect.h + grow * 2)
-        r.center = (size[0] // 2, size[1] // 2)
-        a = int(alpha * (i + 1) / steps / 2.2)
-        pygame.draw.rect(layer, (*color, a), r, border_radius=int(radius + grow))
-    surface.blit(layer, (rect.x - spread, rect.y - spread))
+def draw_soft_shadow(surface, rect, radius=20, spread=14, color=(0, 0, 0), alpha=70, hollow=False):
+    key = ("shadow", rect.size, radius, spread, tuple(color), int(alpha) // 4 * 4)
+
+    def build():
+        size = (rect.w + spread * 2, rect.h + spread * 2)
+        layer = pygame.Surface(size, pygame.SRCALPHA)
+        steps = 5
+        for i in range(steps):
+            grow = spread * (1 - i / steps)
+            r = pygame.Rect(0, 0, rect.w + grow * 2, rect.h + grow * 2)
+            r.center = (size[0] // 2, size[1] // 2)
+            a = int(int(alpha) // 4 * 4 * (i + 1) / steps / 2.2)
+            pygame.draw.rect(layer, (*color, a), r, border_radius=int(radius + grow))
+        return layer
+
+    layer = _cached(key, build)
+    if hollow:
+        blit_ring(surface, layer, (rect.x - spread, rect.y - spread), spread + radius + 4)
+    else:
+        surface.blit(layer, (rect.x - spread, rect.y - spread))
 
 
 class Button:
@@ -147,6 +197,8 @@ class Button:
         return False
 
     def draw(self, surface, alpha: float = 1.0, offset=(0, 0)) -> None:
+        if not self.enabled:
+            alpha *= 0.38
         h = ease_in_out(self.hover)
         scale = 1.0 + 0.035 * h - 0.045 * self.press
         w, hh = int(self.rect.w * scale), int(self.rect.h * scale)

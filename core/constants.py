@@ -33,3 +33,11 @@ class Colors:
     ACCENT_LIGHT = hex_to_rgb("#E8C57F")
     ORANGE = hex_to_rgb("#E89A5C")
     PANEL_HOVER = hex_to_rgb("#232B3F")
+
+
+BOARD_THEMES = {
+    "classic": {"light": hex_to_rgb("#E8DCC8"), "dark": hex_to_rgb("#789078")},
+    "midnight": {"light": hex_to_rgb("#B8C4D6"), "dark": hex_to_rgb("#4A5D7E")},
+    "walnut": {"light": hex_to_rgb("#E3CBA8"), "dark": hex_to_rgb("#9A6B47")},
+}
+PIECE_THEMES = ["cburnett", "chessnut"]

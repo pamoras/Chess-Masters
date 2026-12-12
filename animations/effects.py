@@ -23,6 +23,18 @@ def make_glow(radius: int, color: tuple, max_alpha: int) -> pygame.Surface:
     return pygame.transform.smoothscale(base, (size, size)) if size != base_r * 2 else base
 
 
+@lru_cache(maxsize=32)
+def make_glow_add(radius: int, color: tuple, strength: int) -> pygame.Surface:
+    """Cahaya radial untuk blend ADDITIVE (RGB tanpa alpha) - jauh lebih cepat daripada blit alpha."""
+    base_r = 96
+    base = pygame.Surface((base_r * 2, base_r * 2))
+    for i in range(base_r, 0, -1):
+        k = (strength / 255.0) * (1 - i / base_r) ** 2
+        pygame.draw.circle(base, tuple(int(c * k) for c in color), (base_r, base_r), i)
+    size = max(2, radius * 2)
+    return pygame.transform.smoothscale(base, (size, size)) if size != base_r * 2 else base
+
+
 def make_gradient(size, top, bottom) -> pygame.Surface:
     w, h = size
     surf = pygame.Surface(size)
@@ -107,12 +119,12 @@ class AnimatedBackground:
         par = ((mx - w / 2) / max(1, w), (my - h / 2) / max(1, h))
         t = self.t
         glows = [
-            (make_glow(int(h * 0.65), Colors.ACCENT, 62), w * 0.74 + math.sin(t * 0.15) * 60, h * 0.42 + math.cos(t * 0.12) * 40),
-            (make_glow(int(h * 0.70), (70, 110, 190), 55), w * 0.16 + math.cos(t * 0.10) * 70, h * 0.88 + math.sin(t * 0.13) * 30),
-            (make_glow(int(h * 0.50), (120, 144, 120), 48), w * 0.50 + math.sin(t * 0.09) * 90, h * 0.05),
+            (make_glow_add(int(h * 0.65), Colors.ACCENT, 62), w * 0.74 + math.sin(t * 0.15) * 60, h * 0.42 + math.cos(t * 0.12) * 40),
+            (make_glow_add(int(h * 0.70), (70, 110, 190), 55), w * 0.16 + math.cos(t * 0.10) * 70, h * 0.88 + math.sin(t * 0.13) * 30),
+            (make_glow_add(int(h * 0.50), (120, 144, 120), 48), w * 0.50 + math.sin(t * 0.09) * 90, h * 0.05),
         ]
         for sprite, x, y in glows:
-            surface.blit(sprite, sprite.get_rect(center=(int(x), int(y))))
+            surface.blit(sprite, sprite.get_rect(center=(int(x), int(y))), special_flags=pygame.BLEND_RGB_ADD)
         self.particles.draw(surface, par)
 
 

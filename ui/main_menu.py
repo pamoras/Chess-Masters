@@ -21,7 +21,7 @@ class MainMenu(Screen):
         go = self.app.go_to
         self.buttons = [
             Button("Play vs AI", lambda: go("play_ai"), primary=True),
-            Button("Local Multiplayer", lambda: go("local_mp")),
+            Button("Local Multiplayer", lambda: self.app.start_game("local")),
             Button("Difficulty", lambda: go("difficulty")),
             Button("Game History", lambda: go("history")),
             Button("Settings", lambda: go("settings")),
