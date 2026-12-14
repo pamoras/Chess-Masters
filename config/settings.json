@@ -8,7 +8,7 @@
     1280,
     800
   ],
-  "ai_difficulty": "beginner",
+  "ai_difficulty": "intermediate",
   "player_name": "Player",
   "board_orientation": "white",
   "stockfish_path": ""
