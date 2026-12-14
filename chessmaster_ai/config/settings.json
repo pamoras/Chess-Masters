@@ -1,0 +1,12 @@
+{
+  "sound": true,
+  "animation": true,
+  "board_theme": "classic",
+  "piece_theme": "default",
+  "fullscreen": false,
+  "resolution": [1280, 800],
+  "ai_difficulty": "intermediate",
+  "player_name": "Player",
+  "board_orientation": "white",
+  "stockfish_path": ""
+}
