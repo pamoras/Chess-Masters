@@ -255,3 +255,172 @@ class Button:
         if alpha < 1.0:
             layer.set_alpha(int(255 * clamp(alpha)))
         surface.blit(layer, r.topleft)
+
+
+def get_clipboard_text() -> str:
+    """Teks dari clipboard sistem (tkinter bila ada, jika tidak pygame.scrap)."""
+    try:
+        import tkinter
+        root = tkinter.Tk()
+        root.withdraw()
+        try:
+            return root.clipboard_get()
+        finally:
+            root.destroy()
+    except Exception:
+        pass
+    try:
+        pygame.scrap.init()
+        data = pygame.scrap.get(pygame.SCRAP_TEXT)
+        if data:
+            return data.decode("utf-8", "ignore").rstrip("\x00")
+    except Exception:
+        pass
+    return ""
+
+
+class TextInput:
+    """Kolom teks satu baris: ketik, backspace/delete, panah, home/end, Ctrl+V, Ctrl+A, klik untuk posisi kursor."""
+
+    def __init__(self, text: str = "", placeholder: str = "", font_size: int = 17, on_submit=None):
+        self.text = text
+        self.placeholder = placeholder
+        self.font_size = font_size
+        self.on_submit = on_submit
+        self.rect = pygame.Rect(0, 0, 400, 46)
+        self.focused = False
+        self.caret = len(text)
+        self.select_all = False
+        self.blink = 0.0
+        self.focus_anim = 0.0
+
+    def set_text(self, text: str) -> None:
+        self.text = text
+        self.caret = len(text)
+        self.select_all = False
+
+    def focus(self, value: bool = True) -> None:
+        if value and not self.focused:
+            try:
+                pygame.key.start_text_input()
+            except pygame.error:
+                pass
+        self.focused = value
+        self.blink = 0.0
+
+    def _insert(self, s: str) -> None:
+        s = "".join(ch for ch in s if ch.isprintable())
+        if not s:
+            return
+        if self.select_all:
+            self.text, self.caret, self.select_all = "", 0, False
+        self.text = self.text[:self.caret] + s + self.text[self.caret:]
+        self.caret += len(s)
+
+    def handle_event(self, event) -> bool:
+        font = get_font(self.font_size)
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            inside = self.rect.collidepoint(event.pos)
+            self.focus(inside)
+            if inside:
+                self.select_all = False
+                x = event.pos[0] - self.rect.x - 14 + self._offset()
+                best, best_d = 0, 1e9
+                for i in range(len(self.text) + 1):
+                    d = abs(font.size(self.text[:i])[0] - x)
+                    if d < best_d:
+                        best, best_d = i, d
+                self.caret = best
+            return inside
+        if not self.focused:
+            return False
+        if event.type == pygame.TEXTINPUT:
+            self._insert(event.text)
+            return True
+        if event.type == pygame.KEYDOWN:
+            ctrl = bool(event.mod & (pygame.KMOD_CTRL | pygame.KMOD_META))
+            k = event.key
+            if ctrl and k == pygame.K_v:
+                self._insert(get_clipboard_text().replace("\r", "").replace("\n", ""))
+            elif ctrl and k == pygame.K_a:
+                self.select_all = True
+            elif k == pygame.K_BACKSPACE:
+                if self.select_all:
+                    self.text, self.caret, self.select_all = "", 0, False
+                elif self.caret > 0:
+                    self.text = self.text[:self.caret - 1] + self.text[self.caret:]
+                    self.caret -= 1
+            elif k == pygame.K_DELETE:
+                if self.select_all:
+                    self.text, self.caret, self.select_all = "", 0, False
+                else:
+                    self.text = self.text[:self.caret] + self.text[self.caret + 1:]
+            elif k == pygame.K_LEFT:
+                self.caret, self.select_all = max(0, self.caret - 1), False
+            elif k == pygame.K_RIGHT:
+                self.caret, self.select_all = min(len(self.text), self.caret + 1), False
+            elif k == pygame.K_HOME:
+                self.caret, self.select_all = 0, False
+            elif k == pygame.K_END:
+                self.caret, self.select_all = len(self.text), False
+            elif k in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                if self.on_submit:
+                    self.on_submit()
+            else:
+                return False
+            self.blink = 0.0
+            return True
+        return False
+
+    def _offset(self) -> int:
+        font = get_font(self.font_size)
+        caret_x = font.size(self.text[:self.caret])[0]
+        return max(0, caret_x - (self.rect.w - 28) + 6)
+
+    def update(self, dt: float) -> None:
+        self.blink += dt
+        self.focus_anim += ((1.0 if self.focused else 0.0) - self.focus_anim) * min(1.0, dt * 14)
+
+    def draw(self, surface) -> None:
+        r = self.rect
+        pygame.draw.rect(surface, (22, 27, 40), r, border_radius=12)
+        pygame.draw.rect(surface, lerp_color((70, 80, 104), Colors.ACCENT, self.focus_anim), r,
+                         width=2 if self.focused else 1, border_radius=12)
+        font = get_font(self.font_size)
+        clip = surface.get_clip()
+        inner = r.inflate(-24, -8)
+        surface.set_clip(inner)
+        off = self._offset()
+        if self.text:
+            if self.select_all and self.focused:
+                w = font.size(self.text)[0]
+                pygame.draw.rect(surface, (*Colors.ACCENT, ), pygame.Rect(r.x + 14 - off, r.y + 9, w, r.h - 18),
+                                 border_radius=4)
+            img = font.render(self.text, True, Colors.BACKGROUND if (self.select_all and self.focused)
+                              else Colors.TEXT_PRIMARY)
+            surface.blit(img, (r.x + 14 - off, r.centery - img.get_height() // 2))
+        else:
+            img = font.render(self.placeholder, True, Colors.TEXT_SECONDARY)
+            surface.blit(img, (r.x + 14, r.centery - img.get_height() // 2))
+        if self.focused and not self.select_all and int(self.blink * 2) % 2 == 0:
+            cx = r.x + 14 + font.size(self.text[:self.caret])[0] - off
+            pygame.draw.line(surface, Colors.ACCENT, (cx, r.y + 11), (cx, r.bottom - 11), 2)
+        surface.set_clip(clip)
+
+
+def browse_for_file(title: str = "Pilih file") -> str | None:
+    """Dialog pilih file bawaan sistem (tkinter). None bila dibatalkan atau tkinter tidak tersedia."""
+    try:
+        import tkinter
+        from tkinter import filedialog
+    except Exception:
+        return None
+    try:
+        root = tkinter.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        path = filedialog.askopenfilename(title=title, filetypes=[("Program", "*.exe"), ("Semua file", "*.*")])
+        root.destroy()
+        return path or None
+    except Exception:
+        return None

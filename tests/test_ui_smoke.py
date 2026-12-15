@@ -19,6 +19,7 @@ def app(tmp_path, monkeypatch):
     from ui.components import clear_caches
     clear_caches()
     a = App()
+    a.engines.get = lambda: None   # tes non-AI tidak boleh menyalakan Stockfish
     yield a
     pygame.quit()
     clear_caches()
@@ -47,7 +48,7 @@ def test_menu_starts_and_renders(app):
 
 def test_navigation_to_every_screen_and_back(app):
     menu = app.screens.screens["main_menu"]
-    for idx, name in enumerate(["play_ai", "game", "difficulty", "history", "settings"]):
+    for idx, name in enumerate(["play_setup", "game", "difficulty", "history", "settings"]):
         run(app, 0.3)
         click(app, menu.buttons[idx].rect.center)
         run(app, 0.6)

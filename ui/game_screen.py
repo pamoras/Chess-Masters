@@ -1,21 +1,27 @@
 """Layar permainan: papan + panel informasi + kontrol."""
 from __future__ import annotations
 
+import logging
 import math
+import random
 
 import chess
 import pygame
 
-from animations.piece_animation import build_move_animations
+from animations.piece_animation import build_sequence_animations
+from core.ai_controller import AIController
 from core.chess_game import ChessGame
 from core.chess_rules import color_name, eval_fraction
 from core.constants import Colors
+from core.difficulty import get_level
 from core.game_state import GameClock, GameMode, PlayerInfo
 from core.move_history import format_rows, last_ply_position
 from ui.chess_board import ChessBoard
 from ui.components import (Button, get_font, draw_text, draw_glass_panel, draw_soft_shadow, lerp_color,
-                           ease_out_cubic, clamp)
+                           ease_out_cubic, clamp, wrap_text)
 from ui.screen_manager import Screen
+
+log = logging.getLogger(__name__)
 
 PAD = 20
 ROW_H = 26
@@ -46,8 +52,13 @@ class GameScreen(Screen):
         self._blur = None
         self._was_over = False
         self._layout_size = None
+        self.ai: AIController | None = None
+        self.human_color = chess.WHITE
+        self.side_choice = "white"
+        self.engine_problem: str | None = None
+        self._base_white, self._base_black = "Player 1", "Player 2"
         self._build_buttons()
-        self.configure(GameMode.LOCAL)
+        self.new_game()
 
     # ---------------------------------------------------------------- setup
     def _build_buttons(self):
@@ -59,24 +70,71 @@ class GameScreen(Screen):
             "undo": Button("Undo Move", self.undo, font_size=16),
             "redo": Button("Redo Move", self.redo, font_size=16),
             "flip": Button("Flip Board", self.board_flip, font_size=16),
-            "hint": Button("Hint", lambda: None, font_size=16),
+            "hint": Button("Hint", self.hint, font_size=16),
             "resign": Button("Resign", g("resign", self.resign), font_size=16),
             "settings": Button("Settings", lambda: None, font_size=16),
         }
         self.labels = {k: b.text for k, b in self.ctrl.items()}
         self.labels["menu"] = "Menu"
         self.btn_menu_label = "Menu"
-        self.ctrl["hint"].enabled = False      # aktif di Tahap 5 (butuh Stockfish)
         self.ctrl["settings"].enabled = False  # aktif di Tahap 7
         self.over_new = Button("New Game", lambda: self.new_game(), primary=True, font_size=18)
         self.over_view = Button("View Board", self._dismiss_overlay, font_size=18)
+        self.prob_cfg = Button("Engine Settings", self._open_engine_settings, primary=True, font_size=18)
+        self.prob_menu = Button("Main Menu", lambda: self.app.go_to("main_menu"), font_size=18)
 
-    def configure(self, mode: str = GameMode.LOCAL, white: str | None = None, black: str | None = None) -> None:
+    def configure(self, mode: str = GameMode.LOCAL, side: str = "white", white: str | None = None,
+                  black: str | None = None) -> None:
         self.mode = mode
+        self.side_choice = side
         name = self.app.settings.get("player_name") or "Player 1"
-        self.players[chess.WHITE] = PlayerInfo(white or (name if name != "Player" else "Player 1"), subtitle="White")
-        self.players[chess.BLACK] = PlayerInfo(black or "Player 2", subtitle="Black")
+        self._base_white = white or (name if name != "Player" else "Player 1")
+        self._base_black = black or "Player 2"
+        self._attach_engine()
         self.new_game()
+
+    # --------------------------------------------------------------- engine AI
+    @property
+    def ai_color(self) -> bool | None:
+        return None if self.mode != GameMode.AI else (not self.human_color)
+
+    def _attach_engine(self) -> None:
+        """Hubungkan ke Stockfish bersama. Mode AI wajib punya engine; mode lain memakainya hanya untuk evaluasi."""
+        self.engine_problem = None
+        engine = self.app.engines.get()
+        if engine is None:
+            self.ai = None
+            if self.mode == GameMode.AI:
+                self.engine_problem = "Stockfish tidak ditemukan. Tunjukkan lokasinya di Engine Settings."
+            return
+        if self.ai is None or self.ai.engine is not engine:
+            self.ai = AIController(engine)
+        else:
+            self.ai.reset()
+
+    def _sync_engine(self) -> None:
+        if self.ai is not None and not self.engine_problem:
+            self.ai.sync(self.game, self.ai_color, self.app.settings.get("ai_difficulty"))
+
+    def _resolve_ai_sides(self) -> None:
+        choice = self.side_choice
+        self.human_color = (chess.WHITE if choice == "white" else chess.BLACK if choice == "black"
+                            else random.choice([chess.WHITE, chess.BLACK]))
+        name = self.app.settings.get("player_name")
+        human_name = name if name and name != "Player" else "You"
+        self.players[self.human_color] = PlayerInfo(human_name, subtitle=f"{color_name(self.human_color)} \u00b7 You")
+        self.players[not self.human_color] = PlayerInfo("Stockfish", True, subtitle="")
+        self._refresh_ai_names()
+        self.board.flipped = self.human_color == chess.BLACK
+
+    def _refresh_ai_names(self) -> None:
+        if self.mode != GameMode.AI:
+            return
+        ai = self.players[self.ai_color]
+        label = get_level(self.app.settings.get("ai_difficulty"))["label"]
+        engine_name = self.ai.engine.name if self.ai and self.ai.engine.name else "Stockfish"
+        ai.name = engine_name
+        ai.subtitle = f"{color_name(self.ai_color)} \u00b7 AI {label}"
 
     def on_enter(self):
         self.enter_t = 0.0
@@ -103,18 +161,27 @@ class GameScreen(Screen):
     def new_game(self):
         self.game.reset()
         self.clock.reset()
-        self.board.flipped = self.app.settings.get("board_orientation") == "black"
+        if self.mode == GameMode.AI:
+            self._resolve_ai_sides()
+        else:
+            self.players[chess.WHITE] = PlayerInfo(self._base_white, subtitle="White")
+            self.players[chess.BLACK] = PlayerInfo(self._base_black, subtitle="Black")
+            self.board.flipped = self.app.settings.get("board_orientation") == "black"
         self._reset_view()
+        self._sync_engine()
 
     def restart(self):
         self.game.reset()
         self.clock.reset()
         self._reset_view()
+        self._sync_engine()
 
     def _reset_view(self):
         self.board.cancel_all()
         self.board.animator.clear()
         self.board.hidden_squares = set()
+        if self.ai is not None:
+            self.ai.reset()
         self._blur = None
         self.over_wait = 0.0
         self.overlay_dismissed = False
@@ -124,27 +191,85 @@ class GameScreen(Screen):
         self.hscroll = self.hscroll_target = 0.0
         self.eval_shown = 0.5
 
+    # Undo/Redo: di mode AI satu giliran penuh (langkah pemain + balasan AI) agar pemain bisa mengulang langkahnya.
+    def _undo_plies(self) -> int:
+        if not self.game.history:
+            return 0
+        if self.mode != GameMode.AI:
+            return 1
+        n = 2 if self.game.turn == self.human_color else 1
+        return n if len(self.game.history) >= n else 0
+
+    def _redo_plies(self) -> int:
+        if not self.game.can_redo():
+            return 0
+        if self.mode != GameMode.AI:
+            return 1
+        if (not self.game.turn) != self.human_color and len(self.game.redo_stack) >= 2:
+            return 2
+        return 1
+
     def undo(self):
-        if self.game.can_undo():
-            recs = self.game.undo(1)
+        if self.game.resigned is not None:          # "un-resign": cukup membuka kembali permainan
+            self.game.undo(0)
+            self._after_change()
+            return
+        n = self._undo_plies()
+        if n:
+            recs = self.game.undo(n)
             self._restore_clock()
             self._after_change()
-            self._animate(recs[0], reverse=True)
+            self._animate(recs, reverse=True)
 
     def redo(self):
-        if self.game.can_redo():
-            recs = self.game.redo(1)
+        n = self._redo_plies()
+        if n:
+            recs = self.game.redo(n)
             self._restore_clock()
             self._after_change()
-            self._animate(recs[0], reverse=False)
+            self._animate(recs, reverse=False)
 
-    def _animate(self, rec, reverse: bool = False):
+    def _animate(self, recs, reverse: bool = False):
         """Mainkan animasi untuk langkah yang SUDAH diterapkan ke game (visual saja)."""
+        if not isinstance(recs, list):
+            recs = [recs]
         st = self.game.status
         check_sq = None
         if not reverse and st.in_check:
             check_sq = self.game.board.king(self.game.turn)
-        self.board.play(build_move_animations(rec, reverse, check_sq, mate=st.reason == "checkmate"))
+        self.board.play(build_sequence_animations(recs, reverse, check_sq, mate=st.reason == "checkmate"))
+
+    # ------------------------------------------------------------------- hint
+    def _hint_allowed(self) -> bool:
+        return bool(self.ai and not self.engine_problem and not self.game.is_over and not self.ai.thinking
+                    and not self.ai.hint_pending and not self.ai.error
+                    and (self.mode != GameMode.AI or self.game.turn == self.human_color))
+
+    def hint(self):
+        if self._hint_allowed():
+            self.board.hint = None
+            self.ai.request_hint(self.game)
+
+    # ---------------------------------------------------------- error engine
+    def _engine_failed(self, message: str) -> None:
+        log.error("Engine gagal: %s", message)
+        if self.mode == GameMode.AI:
+            self.engine_problem = f"Engine bermasalah: {message}"
+            self.board.hint = None
+        else:
+            self.ai = None            # mode lain tetap jalan dengan evaluasi material
+
+    def _open_engine_settings(self):
+        def setup():
+            self.app.screens.screens["engine_setup"].return_to = "play_setup"
+        self.app.go_to("engine_setup", setup=setup)
+
+    def _apply_ai_move(self, move: chess.Move) -> None:
+        if self.game.is_over or self.game.turn != self.ai_color or move not in self.game.board.legal_moves:
+            log.warning("Langkah AI dibuang (tidak valid untuk posisi sekarang): %s", move)
+            self._sync_engine()
+            return
+        self._on_board_move(move)
 
     def _restore_clock(self):
         snap = self.game.history[-1].clock if self.game.history else (0.0, 0.0)
@@ -152,7 +277,7 @@ class GameScreen(Screen):
 
     def resign(self):
         if not self.game.is_over:
-            self.game.resign(self.game.turn)
+            self.game.resign(self.human_color if self.mode == GameMode.AI else self.game.turn)
             self._after_change()
 
     def board_flip(self):
@@ -178,6 +303,7 @@ class GameScreen(Screen):
             self.over_wait = 0.0
             self._blur = None
         self._scroll_history_to_end()
+        self._sync_engine()
 
     def _dismiss_overlay(self):
         self.overlay_dismissed = True
@@ -229,6 +355,12 @@ class GameScreen(Screen):
 
     # ---------------------------------------------------------------- input
     def handle_event(self, event):
+        if self.engine_problem:
+            self.prob_cfg.handle_event(event)
+            self.prob_menu.handle_event(event)
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                self.app.go_to("main_menu")
+            return
         if self.overlay_active and self.overlay_t > 0.25:
             self.over_new.handle_event(event)
             self.over_view.handle_event(event)
@@ -285,8 +417,23 @@ class GameScreen(Screen):
         self._was_over = over
 
         self.board.animator.enabled = bool(self.app.settings.get("animation"))
-        self.board.interactive = not self.overlay_active
+        self._refresh_ai_names()
+        interactive = not self.overlay_active and not self.engine_problem
+        if self.mode == GameMode.AI:
+            interactive = interactive and self.game.turn == self.human_color and not (self.ai and self.ai.thinking)
+        self.board.interactive = interactive
         self.board.update(dt, mp)
+
+        # hasil dari engine (dibaca tiap frame; pekerjaan engine ada di thread terpisah)
+        if self.ai is not None:
+            self.ai.tick(dt)
+            for kind, payload in self.ai.poll(can_release=not self.board.animating and self.board.promotion is None):
+                if kind == "ai_move":
+                    self._apply_ai_move(payload)
+                elif kind == "hint":
+                    self.board.hint = (payload.from_square, payload.to_square)
+                elif kind == "error":
+                    self._engine_failed(payload)
 
         # overlay hasil menunggu animasi langkah terakhir selesai, lalu fade-in
         if self.overlay_active:
@@ -298,18 +445,27 @@ class GameScreen(Screen):
             self.over_wait = 0.0
 
         self.hscroll += (self.hscroll_target - self.hscroll) * min(1.0, dt * 12)
-        target_eval = eval_fraction(self.game.board, self.game.status)
+        if not self.game.is_over and self.ai is not None and self.ai.eval is not None:
+            target_eval = self.ai.eval.white_fraction
+        else:
+            target_eval = eval_fraction(self.game.board, self.game.status)
         self.eval_shown += (target_eval - self.eval_shown) * min(1.0, dt * 6)
 
         # label & status tombol
         for key, btn in self.ctrl.items():
             btn.text = "Sure?" if self.pending == key else self.labels[key]
         self.btn_menu.text = "Sure?" if self.pending == "menu" else "Menu"
-        self.ctrl["undo"].enabled = self.game.can_undo()
-        self.ctrl["redo"].enabled = self.game.can_redo()
-        self.ctrl["resign"].enabled = not over
+        self.ctrl["undo"].enabled = (self.game.resigned is not None or self._undo_plies() > 0) and not self.engine_problem
+        self.ctrl["redo"].enabled = self._redo_plies() > 0 and not self.engine_problem
+        self.ctrl["resign"].enabled = not over and not self.engine_problem
+        self.ctrl["hint"].enabled = self._hint_allowed()
+        if self.ai is not None and self.ai.hint_pending and self.pending != "hint":
+            self.ctrl["hint"].text = "Hint..."
         for b in list(self.ctrl.values()) + [self.btn_menu]:
             b.update(dt, mp)
+        if self.engine_problem:
+            self.prob_cfg.update(dt, mp)
+            self.prob_menu.update(dt, mp)
         if self.overlay_active:
             self.over_new.update(dt, mp)
             self.over_view.update(dt, mp)
@@ -324,6 +480,8 @@ class GameScreen(Screen):
             self._draw_overlay(surface)
         else:
             self._blur = None
+        if self.engine_problem:
+            self._draw_problem(surface)
 
     def _draw_board_area(self, surface, p):
         draw_soft_shadow(surface, self.frame_rect, radius=22, spread=22, alpha=int(110 * p), hollow=True)
@@ -348,15 +506,23 @@ class GameScreen(Screen):
         surface.blit(layer, er.topleft)
         pygame.draw.rect(surface, (255, 255, 255, 40), er, width=1, border_radius=7)
         pygame.draw.line(surface, Colors.ACCENT, (er.x, er.centery), (er.right - 1, er.centery), 1)
-        diff = self.game.material_diff()
-        if diff:
-            lead_white = diff > 0
-            txt = f"+{abs(diff)}"
+        label, lead_white = self._eval_label()
+        if label:
             at_bottom = lead_white == white_on_bottom
-            pos = (er.centerx, er.bottom - 10) if at_bottom else (er.centerx, er.y + 10)
-            draw_text(surface, txt, get_font(11, True), dark if lead_white else light, pos, anchor="center")
+            pos = (er.centerx, er.bottom + 15) if at_bottom else (er.centerx, er.y - 15)
+            draw_text(surface, label, get_font(13, True), Colors.TEXT_PRIMARY, pos, anchor="center")
 
         self.board.draw(surface)
+
+    def _eval_label(self):
+        """(teks, apakah putih unggul) untuk label di ujung bar evaluasi."""
+        if self.game.is_over:
+            return "", True
+        if self.ai is not None and self.ai.eval is not None:
+            r = self.ai.eval
+            return r.label, r.white_fraction >= 0.5
+        diff = self.game.material_diff()
+        return (f"+{abs(diff)}" if diff else ""), diff > 0
 
     # ---- panel
     def _draw_panel(self, surface, p):
@@ -387,7 +553,15 @@ class GameScreen(Screen):
         surface.blit(king, king.get_rect(center=av.center))
         tx = av.right + 12
         draw_text(surface, info.name, get_font(17, True), Colors.TEXT_PRIMARY, (tx, rect.y + 11))
-        draw_text(surface, info.subtitle or color_name(color), get_font(13), Colors.TEXT_SECONDARY, (tx, rect.y + 33))
+        thinking = self.ai is not None and self.ai.thinking and info.is_ai
+        if thinking:
+            dots = "." * (1 + int(self.board.t * 3) % 3)
+            draw_text(surface, "Thinking" + dots, get_font(13, True), Colors.ACCENT, (tx, rect.y + 33))
+            for i in range(3):
+                a = 0.5 + 0.5 * math.sin(self.board.t * 6 - i * 0.9)
+                pygame.draw.circle(surface, lerp_color((60, 66, 86), Colors.ACCENT, a), (rect.right - 50 + i * 14, rect.y + 54), 4)
+        else:
+            draw_text(surface, info.subtitle or color_name(color), get_font(13), Colors.TEXT_SECONDARY, (tx, rect.y + 33))
         if active:
             pulse = 0.5 + 0.5 * math.sin(self.board.t * 4)
             pygame.draw.circle(surface, lerp_color(Colors.SUCCESS, (255, 255, 255), pulse * 0.4),
@@ -411,6 +585,16 @@ class GameScreen(Screen):
     def _draw_status(self, surface):
         st = self.game.status
         rect = self.status_rect
+        if self.ai is not None and not st.over and not self.engine_problem:
+            note = None
+            if self.mode == GameMode.AI and self.ai.thinking:
+                note = ("Starting engine..." if self.ai.starting else "Stockfish is thinking", "Please wait for the reply")
+            elif self.ai.hint_pending:
+                note = ("Calculating hint...", "Best move will be shown on the board")
+            if note:
+                draw_text(surface, note[0], get_font(21, True), Colors.ACCENT, (rect.x + 4, rect.y + 2))
+                draw_text(surface, note[1], get_font(14), Colors.TEXT_SECONDARY, (rect.x + 4, rect.y + 29))
+                return
         if st.over:
             color = Colors.ACCENT if st.winner is None else Colors.SUCCESS
             line1, line2 = st.headline, st.detail
@@ -505,3 +689,23 @@ class GameScreen(Screen):
         self.over_view.set_rect(pygame.Rect(card.x + 40 + bw, card.bottom - 66, bw, 46))
         self.over_new.draw(surface, alpha=p)
         self.over_view.draw(surface, alpha=p)
+
+    # ---- kartu masalah engine
+    def _draw_problem(self, surface):
+        br = self.board.rect
+        dim = pygame.Surface(br.size, pygame.SRCALPHA)
+        pygame.draw.rect(dim, (8, 10, 16, 200), dim.get_rect(), border_radius=12)
+        surface.blit(dim, br.topleft)
+        card = pygame.Rect(0, 0, min(460, br.w - 40), 260)
+        card.center = br.center
+        draw_soft_shadow(surface, card, radius=22, spread=20, alpha=110)
+        draw_glass_panel(surface, card, radius=22, fill=Colors.SECONDARY_BG, fill_alpha=250, border=Colors.DANGER,
+                         border_alpha=230, border_width=2)
+        draw_text(surface, "Engine Problem", get_font(28, True), Colors.DANGER, (card.centerx, card.y + 40), anchor="center")
+        for i, line in enumerate(wrap_text(self.engine_problem or "", get_font(16), card.w - 60)[:4]):
+            draw_text(surface, line, get_font(16), Colors.TEXT_PRIMARY, (card.centerx, card.y + 86 + i * 23), anchor="center")
+        bw = (card.w - 60) // 2
+        self.prob_cfg.set_rect(pygame.Rect(card.x + 20, card.bottom - 66, bw, 46))
+        self.prob_menu.set_rect(pygame.Rect(card.x + 40 + bw, card.bottom - 66, bw, 46))
+        self.prob_cfg.draw(surface)
+        self.prob_menu.draw(surface)

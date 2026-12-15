@@ -159,6 +159,7 @@ def app(tmp_path, monkeypatch):
     from ui.components import clear_caches
     clear_caches()
     a = App()
+    a.engines.get = lambda: None   # tes non-AI tidak boleh menyalakan Stockfish
     a.settings.set("animation", True)
     a.start_game("local")
     for _ in range(40):          # lewati fade transisi

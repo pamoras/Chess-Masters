@@ -10,12 +10,15 @@ import pygame
 
 from animations.effects import AnimatedBackground
 from animations.transition import FadeTransition
+from core.ai_engine import EngineManager
 from core.constants import APP_NAME, FPS, MIN_RESOLUTION
 from core.settings_manager import SettingsManager
 from ui.difficulty_screen import DifficultyScreen
+from ui.engine_setup_screen import EngineSetupScreen
 from ui.game_screen import GameScreen
 from ui.main_menu import MainMenu
 from ui.placeholder_screen import PlaceholderScreen
+from ui.play_setup_screen import PlaySetupScreen
 from ui.screen_manager import ScreenManager
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(name)s | %(message)s")
@@ -34,6 +37,7 @@ class App:
         self.screen = self._create_display()
         self.background = AnimatedBackground(self.screen.get_size())
         self.transition = FadeTransition(0.22)
+        self.engines = EngineManager(self.settings)
         self.screens = ScreenManager(self)
         self._register_screens()
         self.screens.switch("main_menu")
@@ -42,8 +46,8 @@ class App:
         s = self.screens
         s.register("main_menu", MainMenu(self))
         s.register("difficulty", DifficultyScreen(self))
-        s.register("play_ai", PlaceholderScreen(
-            self, "Play vs AI", "Papan catur dibangun di Tahap 3 dan AI Stockfish di Tahap 5.", "SEGERA HADIR"))
+        s.register("play_setup", PlaySetupScreen(self))
+        s.register("engine_setup", EngineSetupScreen(self))
         s.register("game", GameScreen(self))
         s.register("history", PlaceholderScreen(
             self, "Game History", "Riwayat permainan dengan SQLite dibangun di Tahap 7.", "SEGERA HADIR"))
@@ -121,6 +125,7 @@ class App:
     def run(self) -> None:
         while self.running:
             self.frame(self.clock.tick(FPS) / 1000.0)
+        self.engines.shutdown()
         pygame.quit()
 
 

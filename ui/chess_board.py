@@ -88,6 +88,7 @@ class ChessBoard:
         self.drag_pos = (0, 0)
         self._deselect_on_release = False
         self.hover_sq: int | None = None
+        self.hint: tuple[int, int] | None = None   # (dari, ke) saran langkah dari engine
 
         self.promotion: dict | None = None
         self._surf_cache: dict = {}
@@ -133,6 +134,7 @@ class ChessBoard:
     def cancel_all(self) -> None:
         self.clear_selection()
         self.promotion = None
+        self.hint = None
 
     def _compute_targets(self, sq: int) -> dict[int, list[chess.Move]]:
         targets: dict[int, list[chess.Move]] = {}
@@ -375,6 +377,8 @@ class ChessBoard:
             else:
                 surface.blit(sprite, sprite.get_rect(center=r.center))
 
+        if self.hint is not None:
+            self._draw_hint(surface)
         self.animator.draw_pieces(surface, self)
         self.animator.draw_fx(surface, self)
 
@@ -389,6 +393,31 @@ class ChessBoard:
 
         if self.promotion is not None:
             self._draw_promotion(surface)
+
+    def _draw_hint(self, surface: pygame.Surface) -> None:
+        """Panah saran langkah + sorotan kotak asal/tujuan."""
+        f, t = self.hint
+        ra, rb = self.square_rect(f), self.square_rect(t)
+        for r in (ra, rb):
+            surface.blit(self._tint(Colors.SUCCESS, 90), r)
+        layer = pygame.Surface(self.rect.size, pygame.SRCALPHA)
+        off = self.rect.topleft
+        a = pygame.Vector2(ra.centerx - off[0], ra.centery - off[1])
+        b = pygame.Vector2(rb.centerx - off[0], rb.centery - off[1])
+        d = b - a
+        if d.length() < 1:
+            return
+        u = d.normalize()
+        width = max(6, int(self.sq * 0.17))
+        head = self.sq * 0.40
+        end = b - u * head * 0.85
+        start = a + u * self.sq * 0.18
+        color = (*Colors.SUCCESS, 205)
+        pygame.draw.line(layer, color, start, end, width)
+        perp = pygame.Vector2(-u.y, u.x)
+        tip = b - u * self.sq * 0.12
+        pygame.draw.polygon(layer, color, [tip, tip - u * head + perp * head * 0.55, tip - u * head - perp * head * 0.55])
+        surface.blit(layer, self.rect.topleft)
 
     def _draw_promotion(self, surface: pygame.Surface) -> None:
         promo = self.promotion

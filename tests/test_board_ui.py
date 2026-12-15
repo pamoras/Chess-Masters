@@ -41,6 +41,7 @@ def app(tmp_path, monkeypatch):
     from ui.components import clear_caches
     clear_caches()
     a = App()
+    a.engines.get = lambda: None   # tes non-AI tidak boleh menyalakan Stockfish
     a.settings.set("animation", False)  # navigasi instan
     a.start_game("local")
     yield a

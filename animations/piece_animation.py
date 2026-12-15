@@ -19,6 +19,7 @@ class Anim:
 
     def __init__(self, delay: float = 0.0):
         self.delay = delay
+        self.appear_at = 0.0   # tidak digambar sebelum waktu ini (untuk animasi berantai)
         self.elapsed = 0.0
         self.done = False
         self.on_done: list = []
@@ -57,6 +58,8 @@ class MoveAnim(Anim):
         return {self.hide} if self.hide is not None and not self.done else set()
 
     def draw_piece(self, surface, board):
+        if self.elapsed < self.appear_at:
+            return
         e = ease_in_out_cubic(self.p)
         a = board.square_rect(self.src).center
         b = board.square_rect(self.dst).center
@@ -84,6 +87,8 @@ class FadeAnim(Anim):
         return {self.sq} if self.fade_in and not self.done else set()
 
     def draw_piece(self, surface, board):
+        if self.elapsed < self.appear_at:
+            return
         e = ease_out_cubic(self.p)
         if self.fade_in:
             if self.waiting:
@@ -250,4 +255,22 @@ def build_move_animations(rec, reverse: bool = False, check_sq: int | None = Non
 
     if not reverse and check_sq is not None:
         anims.append(Ripple(check_sq, delay=dur * 0.9, rings=3 if mate else 2))
+    return anims
+
+
+def build_sequence_animations(recs, reverse: bool = False, check_sq: int | None = None,
+                              mate: bool = False) -> list[Anim]:
+    """Animasi berurutan untuk beberapa langkah (Undo/Redo satu giliran penuh di mode AI).
+    `recs` harus berurutan sesuai arah animasi: untuk reverse, langkah terakhir lebih dulu."""
+    anims: list[Anim] = []
+    offset = 0.0
+    for i, rec in enumerate(recs):
+        last = i == len(recs) - 1
+        group = build_move_animations(rec, reverse, check_sq if (last and not reverse) else None,
+                                      mate and last and not reverse)
+        for a in group:
+            a.delay += offset
+            a.appear_at = offset
+        anims.extend(group)
+        offset += group[0].duration
     return anims
