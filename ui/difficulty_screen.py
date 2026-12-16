@@ -4,7 +4,8 @@ from __future__ import annotations
 import pygame
 
 from core.constants import Colors
-from core.difficulty import (DIFFICULTY_LEVELS, DIFFICULTY_ORDER, MAX_SKILL, MAX_DEPTH, MAX_MOVETIME)
+from core.difficulty import (DIFFICULTY_LEVELS, DIFFICULTY_ORDER, ELO_NOTE, MAX_DEPTH, MAX_ELO, MAX_MOVETIME,
+                             elo_text)
 from ui.components import (Button, get_font, draw_text, draw_glass_panel, draw_soft_shadow, lerp_color,
                            ease_out_cubic, ease_in_out, clamp, wrap_text)
 from ui.screen_manager import Screen
@@ -87,6 +88,9 @@ class DifficultyScreen(Screen):
         for i, key in enumerate(DIFFICULTY_ORDER):
             p = ease_out_cubic(clamp((self.enter_t - 0.08 * i - 0.05) / 0.4))
             self._draw_card(surface, key, p)
+        note_y = max(r.bottom for r in self.rects.values()) + 22
+        draw_text(surface, ELO_NOTE, get_font(13), Colors.TEXT_SECONDARY, (w // 2, note_y), anchor="center",
+                  alpha=255 * intro)
 
     def _draw_card(self, surface, key, p):
         lv = DIFFICULTY_LEVELS[key]
@@ -118,7 +122,7 @@ class DifficultyScreen(Screen):
             y += 21
 
         stats = [
-            ("Skill Level", f'{lv["skill_level"]}/{MAX_SKILL}', lv["skill_level"] / MAX_SKILL),
+            ("Perkiraan kekuatan", elo_text(lv), lv["elo"] / MAX_ELO),
             ("Depth", str(lv["depth"]), lv["depth"] / MAX_DEPTH),
             ("Waktu analisis", f'{lv["movetime"]:g} s', lv["movetime"] / MAX_MOVETIME),
         ]

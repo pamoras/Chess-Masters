@@ -75,6 +75,7 @@ def test_controller_requests_move_with_difficulty_params_on_ai_turn():
         req = eng.requests[-1]
         assert req["kind"] == "move" and req["skill"] == lv["skill_level"]
         assert req["depth"] == lv["depth"] and req["movetime"] == lv["movetime"]
+        assert (req["multipv"], req["temperature"], req["random_prob"]) == (lv["multipv"], lv["temperature"], lv["random_prob"])
         assert ai.thinking
 
 
@@ -164,7 +165,8 @@ def test_real_engine_returns_legal_move_for_every_level(real_engine, key):
     lv = DIFFICULTY_LEVELS[key]
     board = chess.Board("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3")
     t0 = time.time()
-    real_engine.request("move", board, skill=lv["skill_level"], depth=lv["depth"], movetime=lv["movetime"])
+    real_engine.request("move", board, skill=lv["skill_level"], depth=lv["depth"], movetime=lv["movetime"],
+                        multipv=lv["multipv"], temperature=lv["temperature"], random_prob=lv["random_prob"])
     res = wait_results(real_engine)[0]
     assert res.error is None and res.move in board.legal_moves
     assert time.time() - t0 < lv["movetime"] + 2.5      # batas waktu analisis dihormati
@@ -248,3 +250,116 @@ def test_engine_manager_reuses_and_refreshes_process():
     b = m.get()
     assert b is not a
     m.shutdown()
+
+
+# ------------------------------------------------- tata letak proyek nyata (engine di folder bersarang)
+def test_find_engine_in_nested_project_engine_folder(tmp_path, monkeypatch):
+    import core.ai_engine as ae
+    monkeypatch.setattr(ae, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(ae.shutil, "which", lambda name: None)
+    monkeypatch.delenv("STOCKFISH_PATH", raising=False)
+    monkeypatch.setattr(ae.Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    eng_dir = tmp_path / "chessmaster_ai" / "engine"                    # contoh: zip Tahap 5 terekstrak bersarang
+    (eng_dir / "src").mkdir(parents=True)
+    (eng_dir / "src" / "stockfish_notes.cpp").write_text("x")
+    (eng_dir / "README.md").write_text("x")
+    (eng_dir / "Top CPU Contributors.txt").write_text("x")
+    exe = eng_dir / ("stockfish-windows-x86-64-universal.exe")
+    exe.write_text("x")
+    exe.chmod(0o755)
+    (tmp_path / ".venv" / "engine").mkdir(parents=True)
+    (tmp_path / ".venv" / "engine" / "stockfish-fake.exe").write_text("x")
+    found = ae.candidate_paths("")
+    assert found and found[0] == exe                                    # hanya .exe-nya, bukan source/README/.venv
+    assert all(".venv" not in str(f) for f in found)
+    top = tmp_path / "engine"
+    top.mkdir()
+    exe2 = top / "stockfish-windows-x86-64-avx2.exe"
+    exe2.write_text("x")
+    exe2.chmod(0o755)
+    assert ae.candidate_paths("")[0] == exe2                           # engine/ di root proyek diutamakan
+
+
+def test_duplicate_install_warning(tmp_path, monkeypatch, caplog):
+    import logging
+    import main as m
+    fake_main = tmp_path / "main.py"
+    fake_main.write_text("")
+    (tmp_path / "chessmaster_ai").mkdir()
+    (tmp_path / "chessmaster_ai" / "main.py").write_text("")
+    monkeypatch.setattr(m, "__file__", str(fake_main))
+    with caplog.at_level(logging.WARNING, logger="chessmaster"):
+        m.warn_if_duplicate_install()
+    assert "bersarang" in caplog.text
+    caplog.clear()
+    (tmp_path / "chessmaster_ai" / "main.py").unlink()
+    with caplog.at_level(logging.WARNING, logger="chessmaster"):
+        m.warn_if_duplicate_install()
+    assert caplog.text == ""
+
+
+# ------------------------------------------------ pelemahan: urutan kekuatan antar level (Stockfish asli)
+OPERA = "e4 e5 Nf3 d6 d4 Bg4 dxe5 Bxf3 Qxf3 dxe5 Bc4 Nf6 Qb3 Qe7 Nc3 c6 Bg5 b5 Nxb5 cxb5 Bxb5+ Nbd7 O-O-O Rd8 Rxd7 Rxd7 Rd1 Qe6 Bxd7+ Nxd7 Qb8+ Nxb8"
+RUY = "e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O h3 Nb8 d4 Nbd7 Nbd2 Bb7 Bc2 Re8 Nf1 Bf8"
+
+
+def _positions():
+    out = []
+    for line in (OPERA, RUY):
+        b = chess.Board()
+        for san in line.split():
+            if len(list(b.legal_moves)) and not b.is_game_over():
+                out.append(b.fen())
+            b.push_san(san)
+    return out
+
+
+def _avg_loss(level_key, positions, ref, seed=11):
+    from core.difficulty import get_level
+    lv = get_level(level_key)
+    eng = AIEngine(STOCKFISH, seed=seed)
+    assert eng.ready.wait(15)
+    losses = []
+    try:
+        for fen in positions:
+            b = chess.Board(fen)
+            eng.request("move", b, skill=lv["skill_level"], depth=lv["depth"], movetime=lv["movetime"],
+                        multipv=lv["multipv"], temperature=lv["temperature"], random_prob=lv["random_prob"])
+            res = wait_results(eng)[0]
+            best = ref.analyse(b, chess.engine.Limit(depth=9))["score"].relative.score(mate_score=1000)
+            after = ref.analyse(b, chess.engine.Limit(depth=9), root_moves=[res.move])["score"].relative.score(mate_score=1000)
+            losses.append(max(0, min(1000, best - after)))
+    finally:
+        eng.shutdown()
+    return sum(losses) / len(losses), sum(l >= 300 for l in losses) / len(losses)
+
+
+@needs_engine
+def test_levels_play_in_clear_strength_order_with_real_stockfish():
+    import chess.engine
+    ref = chess.engine.SimpleEngine.popen_uci(STOCKFISH)
+    try:
+        pos = _positions()
+        beg, beg_bl = _avg_loss("beginner", pos, ref)
+        mid, mid_bl = _avg_loss("intermediate", pos, ref)
+        adv, adv_bl = _avg_loss("advanced", pos, ref)
+    finally:
+        ref.quit()
+    assert beg > mid > adv, (beg, mid, adv)                    # kerugian per langkah: pemula > menengah > mahir
+    assert beg > 1.5 * adv and beg_bl > adv_bl                  # pemula jelas lebih sering blunder
+    assert beg > 60                                             # pemula benar-benar ceroboh (bukan ~Skill 0 = sekitar 55)
+
+
+@needs_engine
+def test_weakened_move_reports_loss_and_unweakened_equals_best(real_engine):
+    b = chess.Board("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3")
+    real_engine.request("move", b, depth=8, movetime=0.3, multipv=1)
+    r = wait_results(real_engine)[0]
+    assert r.move == r.best_move and r.loss == 0
+    seen_worse = False
+    for _ in range(25):
+        real_engine.request("move", b, depth=1, movetime=0.1, multipv=8, temperature=600, random_prob=0.3)
+        r = wait_results(real_engine)[0]
+        assert r.move in b.legal_moves and r.loss >= 0
+        seen_worse |= r.move != r.best_move and r.loss > 0
+    assert seen_worse

@@ -115,6 +115,7 @@ def test_each_difficulty_sends_its_parameters(make_app, key):
     req = next(r for r in eng.requests if r["kind"] == "move")
     lv = DIFFICULTY_LEVELS[key]
     assert (req["skill"], req["depth"], req["movetime"]) == (lv["skill_level"], lv["depth"], lv["movetime"])
+    assert (req["multipv"], req["temperature"], req["random_prob"]) == (lv["multipv"], lv["temperature"], lv["random_prob"])
     assert key.capitalize() in g.players[not g.human_color].subtitle
 
 

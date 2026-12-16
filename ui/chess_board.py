@@ -89,6 +89,7 @@ class ChessBoard:
         self._deselect_on_release = False
         self.hover_sq: int | None = None
         self.hint: tuple[int, int] | None = None   # (dari, ke) saran langkah dari engine
+        self.show_san = False                      # Practice Mode: tooltip notasi SAN di kotak tujuan
 
         self.promotion: dict | None = None
         self._surf_cache: dict = {}
@@ -382,6 +383,10 @@ class ChessBoard:
         self.animator.draw_pieces(surface, self)
         self.animator.draw_fx(surface, self)
 
+        if (self.show_san and self.selected is not None and self.hover_sq in self.targets
+                and self.promotion is None):
+            self._draw_san_tooltip(surface)
+
         if self.dragging and self.press_sq is not None:
             piece = board.piece_at(self.press_sq)
             if piece:
@@ -393,6 +398,29 @@ class ChessBoard:
 
         if self.promotion is not None:
             self._draw_promotion(surface)
+
+    def san_for_target(self, to_sq: int) -> str | None:
+        """Notasi SAN langkah dari kotak terpilih ke `to_sq` (promosi memakai Queen)."""
+        moves = self.targets.get(to_sq)
+        if not moves:
+            return None
+        move = next((m for m in moves if m.promotion == chess.QUEEN), moves[0])
+        return self.game.board.san(move)
+
+    def _draw_san_tooltip(self, surface: pygame.Surface) -> None:
+        san = self.san_for_target(self.hover_sq)
+        if not san:
+            return
+        font = get_font(max(14, int(self.sq * 0.26)), True)
+        img = font.render(san, True, Colors.TEXT_PRIMARY)
+        r = self.square_rect(self.hover_sq)
+        box = pygame.Rect(0, 0, img.get_width() + 20, img.get_height() + 12)
+        box.midbottom = (r.centerx, r.y - 4)
+        if box.y < self.rect.y + 2:
+            box.midtop = (r.centerx, r.bottom + 4)
+        box.clamp_ip(self.rect.inflate(-6, -6))
+        draw_glass_panel(surface, box, radius=10, fill=(14, 18, 28), fill_alpha=240, border=Colors.ACCENT, border_alpha=230)
+        surface.blit(img, img.get_rect(center=box.center))
 
     def _draw_hint(self, surface: pygame.Surface) -> None:
         """Panah saran langkah + sorotan kotak asal/tujuan."""

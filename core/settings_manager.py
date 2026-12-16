@@ -16,6 +16,8 @@ DEFAULTS: dict[str, Any] = {
     "resolution": list(DEFAULT_RESOLUTION),
     "ai_difficulty": "intermediate",
     "player_name": "Player",
+    "player2_name": "Player 2",
+    "auto_flip": False,
     "board_orientation": "white",
     "stockfish_path": "",
 }

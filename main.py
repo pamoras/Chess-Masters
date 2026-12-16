@@ -2,6 +2,7 @@
 import logging
 import os
 import sys
+from pathlib import Path
 
 # Pastikan import relatif terhadap folder proyek berfungsi dari mana pun dijalankan.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -16,6 +17,7 @@ from core.settings_manager import SettingsManager
 from ui.difficulty_screen import DifficultyScreen
 from ui.engine_setup_screen import EngineSetupScreen
 from ui.game_screen import GameScreen
+from ui.local_setup_screen import LocalSetupScreen
 from ui.main_menu import MainMenu
 from ui.placeholder_screen import PlaceholderScreen
 from ui.play_setup_screen import PlaySetupScreen
@@ -47,6 +49,7 @@ class App:
         s.register("main_menu", MainMenu(self))
         s.register("difficulty", DifficultyScreen(self))
         s.register("play_setup", PlaySetupScreen(self))
+        s.register("local_setup", LocalSetupScreen(self))
         s.register("engine_setup", EngineSetupScreen(self))
         s.register("game", GameScreen(self))
         s.register("history", PlaceholderScreen(
@@ -129,7 +132,17 @@ class App:
         pygame.quit()
 
 
+def warn_if_duplicate_install() -> None:
+    """Salinan proyek bersarang (mis. hasil ekstrak zip ke dalam folder proyek) bisa membuat versi lama terjalankan."""
+    here = Path(__file__).resolve().parent
+    nested = here / "chessmaster_ai" / "main.py"
+    if nested.exists():
+        log.warning("Ditemukan salinan proyek bersarang di %s. Yang berjalan sekarang: %s. "
+                    "Hapus salinan bersarang agar tidak tertukar.", nested.parent, here)
+
+
 def main() -> None:
+    warn_if_duplicate_install()
     App().run()
 
 

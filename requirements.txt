@@ -1,3 +1,5 @@
-pygame>=2.5.2
+# pygame-ce = fork pygame yang aktif dikembangkan dan punya wheel untuk Python 3.12-3.14.
+# Jangan pasang "pygame" dan "pygame-ce" bersamaan di venv yang sama (keduanya memakai nama paket `pygame`).
+pygame-ce>=2.5.6
 python-chess>=1.10.0
 Pillow>=10.0.0

@@ -6,7 +6,7 @@ import math
 import pygame
 
 from animations.effects import PieceArt, make_glow
-from core.constants import Colors, APP_VERSION
+from core.constants import Colors, APP_VERSION, APP_STAGE
 from ui.components import (Button, get_font, draw_text, ease_out_cubic, clamp)
 from ui.screen_manager import Screen
 
@@ -21,7 +21,7 @@ class MainMenu(Screen):
         go = self.app.go_to
         self.buttons = [
             Button("Play vs AI", lambda: go("play_setup"), primary=True),
-            Button("Local Multiplayer", lambda: self.app.start_game("local")),
+            Button("Local Multiplayer", lambda: go("local_setup")),
             Button("Difficulty", lambda: go("difficulty")),
             Button("Game History", lambda: go("history")),
             Button("Settings", lambda: go("settings")),
@@ -90,7 +90,7 @@ class MainMenu(Screen):
             p = ease_out_cubic(clamp((self.enter_t - 0.10 - i * 0.07) / 0.40))
             b.draw(surface, alpha=p, offset=(int((1 - p) * -36), 0))
         w, h = surface.get_size()
-        draw_text(surface, f"v{APP_VERSION}", get_font(14), Colors.TEXT_SECONDARY, (self.col_x, h - 30))
+        draw_text(surface, f"v{APP_VERSION} \u00b7 {APP_STAGE}", get_font(14), Colors.TEXT_SECONDARY, (self.col_x, h - 30))
         draw_text(surface, "Panah atas/bawah + Enter untuk navigasi", get_font(14), Colors.TEXT_SECONDARY,
                   (w - 40, h - 30), anchor="topright")
 

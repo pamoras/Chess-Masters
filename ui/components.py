@@ -282,7 +282,9 @@ def get_clipboard_text() -> str:
 class TextInput:
     """Kolom teks satu baris: ketik, backspace/delete, panah, home/end, Ctrl+V, Ctrl+A, klik untuk posisi kursor."""
 
-    def __init__(self, text: str = "", placeholder: str = "", font_size: int = 17, on_submit=None):
+    def __init__(self, text: str = "", placeholder: str = "", font_size: int = 17, on_submit=None,
+                 max_len: int | None = None):
+        self.max_len = max_len
         self.text = text
         self.placeholder = placeholder
         self.font_size = font_size
@@ -314,6 +316,8 @@ class TextInput:
             return
         if self.select_all:
             self.text, self.caret, self.select_all = "", 0, False
+        if self.max_len is not None:
+            s = s[:max(0, self.max_len - len(self.text))]
         self.text = self.text[:self.caret] + s + self.text[self.caret:]
         self.caret += len(s)
 
@@ -424,3 +428,41 @@ def browse_for_file(title: str = "Pilih file") -> str | None:
         return path or None
     except Exception:
         return None
+
+
+class Toggle:
+    """Saklar on/off dengan label + deskripsi. Klik di mana saja pada barisnya untuk mengubah."""
+
+    def __init__(self, label: str, value: bool = False, description: str = "", on_change=None):
+        self.label, self.value, self.description, self.on_change = label, value, description, on_change
+        self.rect = pygame.Rect(0, 0, 400, 56)
+        self.anim = 1.0 if value else 0.0
+        self.hover = 0.0
+
+    def set(self, value: bool) -> None:
+        self.value = value
+
+    def handle_event(self, event) -> bool:
+        if event.type == pygame.MOUSEBUTTONUP and event.button == 1 and self.rect.collidepoint(event.pos):
+            self.value = not self.value
+            if self.on_change:
+                self.on_change(self.value)
+            return True
+        return False
+
+    def update(self, dt: float, mouse_pos) -> None:
+        self.anim += ((1.0 if self.value else 0.0) - self.anim) * min(1.0, dt * 16)
+        self.hover += ((1.0 if self.rect.collidepoint(mouse_pos) else 0.0) - self.hover) * min(1.0, dt * 14)
+
+    def draw(self, surface) -> None:
+        r = self.rect
+        draw_glass_panel(surface, r, radius=14, fill=lerp_color((26, 32, 48), Colors.PANEL_HOVER, self.hover),
+                         fill_alpha=230, border_alpha=int(26 + 60 * self.hover))
+        draw_text(surface, self.label, get_font(17, True), Colors.TEXT_PRIMARY, (r.x + 16, r.y + 9))
+        if self.description:
+            draw_text(surface, self.description, get_font(13), Colors.TEXT_SECONDARY, (r.x + 16, r.y + 32))
+        sw = pygame.Rect(0, 0, 52, 28)
+        sw.midright = (r.right - 16, r.centery)
+        pygame.draw.rect(surface, lerp_color((55, 62, 84), Colors.ACCENT, ease_in_out(self.anim)), sw, border_radius=14)
+        knob_x = sw.x + 14 + int(24 * ease_in_out(self.anim))
+        pygame.draw.circle(surface, (244, 244, 245), (knob_x, sw.centery), 11)

@@ -11,6 +11,7 @@ import logging
 import math
 import os
 import queue
+import random
 import shutil
 import threading
 import time
@@ -21,9 +22,11 @@ import chess
 import chess.engine
 
 from core.constants import BASE_DIR
+from core.move_picker import choose_move, clamp_score
 
 log = logging.getLogger(__name__)
 
+MATE_SCORE = 10000
 NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}   # CREATE_NO_WINDOW di Windows
 SKIP_SUFFIXES = {".zip", ".tar", ".gz", ".7z", ".txt", ".md", ".dll", ".nnue", ".pdf", ".html", ".bat", ".py"}
 
@@ -67,6 +70,22 @@ def resolve_engine_path(text: str) -> Path | None:
     return None
 
 
+_SKIP_DIRS = {"assets", "tests", "core", "ui", "animations", "database", "config", "engine", "stockfish",
+              "node_modules", "__pycache__", "venv"}
+
+
+def _project_engine_dirs() -> list[Path]:
+    """engine/ dan stockfish/ di folder proyek, juga engine/ milik subfolder (mis. salinan bersarang)."""
+    dirs = [BASE_DIR / "engine", BASE_DIR / "stockfish"]
+    try:
+        for sub in sorted(BASE_DIR.iterdir()):
+            if sub.is_dir() and not sub.name.startswith(".") and sub.name.lower() not in _SKIP_DIRS:
+                dirs.append(sub / "engine")
+    except OSError:
+        pass
+    return dirs
+
+
 def candidate_paths(configured: str = "") -> list[Path]:
     cands: list[Path] = []
     if configured:
@@ -83,7 +102,7 @@ def candidate_paths(configured: str = "") -> list[Path]:
         if w:
             cands.append(Path(w))
     home = Path.home()
-    for folder in (BASE_DIR / "engine", BASE_DIR / "stockfish", BASE_DIR, BASE_DIR.parent,
+    for folder in (*_project_engine_dirs(), BASE_DIR, BASE_DIR.parent,
                    Path("C:/stockfish"), Path("C:/Program Files/Stockfish"),
                    Path("C:/Program Files (x86)/Stockfish"), home / "stockfish", home / "Downloads",
                    Path("/usr/games"), Path("/usr/bin"), Path("/usr/local/bin"), Path("/opt/homebrew/bin")):
@@ -152,6 +171,9 @@ class EngineRequest:
     skill: int = 20
     depth: int | None = None
     movetime: float | None = None
+    multipv: int = 1                     # >1: ambil beberapa kandidat lalu pilih dengan pelemahan
+    temperature: float | None = None     # None = selalu langkah terbaik
+    random_prob: float = 0.0
 
 
 @dataclass
@@ -163,6 +185,8 @@ class EngineResult:
     mate: int | None = None    # >0: putih mengatur mate dalam n; <0: hitam
     depth: int = 0
     error: str | None = None
+    loss: int = 0                # kerugian (centipawn) langkah yang dipilih dibanding langkah terbaik
+    best_move: chess.Move | None = None
 
     @property
     def white_fraction(self) -> float:
@@ -185,7 +209,7 @@ class EngineResult:
 class AIEngine:
     """Satu proses Stockfish + satu worker thread. Aman dipakai dari thread UI."""
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, seed: int | None = None):
         self.path = path
         self.name = ""
         self.error: str | None = None
@@ -198,6 +222,7 @@ class AIEngine:
         self._current = None
         self._engine: chess.engine.SimpleEngine | None = None
         self._crashes = 0
+        self._rng = random.Random(seed)
         self._shutdown = False
         self._thread = threading.Thread(target=self._run, name="stockfish-worker", daemon=True)
         self._thread.start()
@@ -212,11 +237,13 @@ class AIEngine:
         return not self.ready.is_set()
 
     def request(self, kind: str, board: chess.Board, skill: int = 20, depth: int | None = None,
-                movetime: float | None = None) -> int:
+                movetime: float | None = None, multipv: int = 1, temperature: float | None = None,
+                random_prob: float = 0.0) -> int:
         with self._lock:
             self._token += 1
             token, epoch = self._token, self._epoch
-        self._requests.put(EngineRequest(kind, board.copy(stack=True), epoch, token, skill, depth, movetime))
+        self._requests.put(EngineRequest(kind, board.copy(stack=True), epoch, token, skill, depth, movetime,
+                                         multipv, temperature, random_prob))
         return token
 
     def cancel(self) -> None:
@@ -319,7 +346,9 @@ class AIEngine:
         if "Skill Level" in eng.options:
             eng.configure({"Skill Level": max(0, min(20, req.skill))})
         limit = chess.engine.Limit(depth=req.depth, time=req.movetime)
-        with eng.analysis(req.board, limit) as analysis:
+        legal = list(req.board.legal_moves)
+        multipv = max(1, min(req.multipv, len(legal))) if legal else 1
+        with eng.analysis(req.board, limit, multipv=multipv) as analysis:
             with self._lock:
                 stale = req.epoch != self._epoch
                 if not stale:
@@ -328,9 +357,24 @@ class AIEngine:
                 analysis.stop()
             best = analysis.wait()
             info = dict(analysis.info)
+            lines = [dict(l) for l in analysis.multipv]
         with self._lock:
             self._current = None
-        res = EngineResult(req.kind, req.token, move=best.move, depth=int(info.get("depth", 0) or 0))
+        chosen = best.move
+        loss = 0
+        if req.kind == "move" and legal and (req.temperature is not None or req.random_prob > 0):
+            cands = []
+            for line in lines:
+                pv, sc = line.get("pv"), line.get("score")
+                if pv and sc is not None:
+                    cands.append((pv[0], sc.relative.score(mate_score=MATE_SCORE)))
+            chosen = choose_move(cands, legal, req.temperature, req.random_prob, self._rng)
+            if cands:
+                top = clamp_score(max(c for _, c in cands))
+                got = next((clamp_score(c) for m, c in cands if m == chosen), None)
+                loss = max(0, top - got) if got is not None else 1000     # langkah acak di luar kandidat
+        res = EngineResult(req.kind, req.token, move=chosen, depth=int(info.get("depth", 0) or 0), loss=loss,
+                           best_move=best.move)
         score = info.get("score")
         if score is not None:
             w = score.white()

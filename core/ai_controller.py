@@ -58,9 +58,12 @@ class AIController:
         if ai_color is not None and game.turn == ai_color:
             lv = get_level(difficulty)
             self.last_request = {"kind": "move", "skill": lv["skill_level"], "depth": lv["depth"],
-                                 "movetime": lv["movetime"]}
-            self.think_token = self.engine.request("move", game.board, skill=lv["skill_level"], depth=lv["depth"],
-                                                   movetime=lv["movetime"])
+                                 "movetime": lv["movetime"], "multipv": lv.get("multipv", 1),
+                                 "temperature": lv.get("temperature"), "random_prob": lv.get("random_prob", 0.0)}
+            self.think_token = self.engine.request(
+                "move", game.board, skill=lv["skill_level"], depth=lv["depth"], movetime=lv["movetime"],
+                multipv=lv.get("multipv", 1), temperature=lv.get("temperature"),
+                random_prob=lv.get("random_prob", 0.0))
             self.thinking = True
             self.think_started = self.t
         else:

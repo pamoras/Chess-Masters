@@ -57,6 +57,10 @@ class GameScreen(Screen):
         self.side_choice = "white"
         self.engine_problem: str | None = None
         self._base_white, self._base_black = "Player 1", "Player 2"
+        self._start_fen: str | None = None
+        self.auto_flip = False
+        self._flip_target: bool | None = None
+        self._flip_wait = 0.0
         self._build_buttons()
         self.new_game()
 
@@ -84,9 +88,11 @@ class GameScreen(Screen):
         self.prob_menu = Button("Main Menu", lambda: self.app.go_to("main_menu"), font_size=18)
 
     def configure(self, mode: str = GameMode.LOCAL, side: str = "white", white: str | None = None,
-                  black: str | None = None) -> None:
+                  black: str | None = None, fen: str | None = None, auto_flip: bool = False) -> None:
         self.mode = mode
         self.side_choice = side
+        self._start_fen = fen if mode == GameMode.PRACTICE else None
+        self.auto_flip = bool(auto_flip) and mode == GameMode.LOCAL
         name = self.app.settings.get("player_name") or "Player 1"
         self._base_white = white or (name if name != "Player" else "Player 1")
         self._base_black = black or "Player 2"
@@ -159,19 +165,24 @@ class GameScreen(Screen):
 
     # ---------------------------------------------------------- game actions
     def new_game(self):
-        self.game.reset()
+        self.game.reset(self._start_fen)
         self.clock.reset()
         if self.mode == GameMode.AI:
             self._resolve_ai_sides()
         else:
-            self.players[chess.WHITE] = PlayerInfo(self._base_white, subtitle="White")
-            self.players[chess.BLACK] = PlayerInfo(self._base_black, subtitle="Black")
+            practice = self.mode == GameMode.PRACTICE
+            self.players[chess.WHITE] = PlayerInfo("White" if practice else self._base_white,
+                                                   subtitle="Practice" if practice else "White")
+            self.players[chess.BLACK] = PlayerInfo("Black" if practice else self._base_black,
+                                                   subtitle="Practice" if practice else "Black")
             self.board.flipped = self.app.settings.get("board_orientation") == "black"
+            if self.auto_flip:
+                self.board.flipped = self.game.turn == chess.BLACK
         self._reset_view()
         self._sync_engine()
 
     def restart(self):
-        self.game.reset()
+        self.game.reset(self._start_fen)
         self.clock.reset()
         self._reset_view()
         self._sync_engine()
@@ -303,7 +314,14 @@ class GameScreen(Screen):
             self.over_wait = 0.0
             self._blur = None
         self._scroll_history_to_end()
+        self._schedule_auto_flip()
         self._sync_engine()
+
+    def _schedule_auto_flip(self) -> None:
+        """Local Multiplayer + auto-flip: papan menghadap pemain yang akan melangkah (setelah animasi selesai)."""
+        if self.auto_flip and self.mode == GameMode.LOCAL and not self.game.is_over:
+            self._flip_target = self.game.turn == chess.BLACK
+            self._flip_wait = 0.35
 
     def _dismiss_overlay(self):
         self.overlay_dismissed = True
@@ -408,7 +426,7 @@ class GameScreen(Screen):
                 self.pending = None
 
         over = self.game.is_over
-        if not over:
+        if not over and self.mode != GameMode.PRACTICE:
             self.clock.tick(dt, self.game.turn)
         if over and not self._was_over:
             self.overlay_t = 0.0
@@ -422,7 +440,16 @@ class GameScreen(Screen):
         if self.mode == GameMode.AI:
             interactive = interactive and self.game.turn == self.human_color and not (self.ai and self.ai.thinking)
         self.board.interactive = interactive
+        self.board.show_san = self.mode == GameMode.PRACTICE
         self.board.update(dt, mp)
+        if self._flip_target is not None:
+            if self.board.animating or self.board.promotion is not None or self.game.is_over:
+                self._flip_wait = max(self._flip_wait, 0.35)
+            else:
+                self._flip_wait -= dt
+                if self._flip_wait <= 0:
+                    self.board.flipped = self._flip_target
+                    self._flip_target = None
 
         # hasil dari engine (dibaca tiap frame; pekerjaan engine ada di thread terpisah)
         if self.ai is not None:
@@ -457,7 +484,7 @@ class GameScreen(Screen):
         self.btn_menu.text = "Sure?" if self.pending == "menu" else "Menu"
         self.ctrl["undo"].enabled = (self.game.resigned is not None or self._undo_plies() > 0) and not self.engine_problem
         self.ctrl["redo"].enabled = self._redo_plies() > 0 and not self.engine_problem
-        self.ctrl["resign"].enabled = not over and not self.engine_problem
+        self.ctrl["resign"].enabled = not over and not self.engine_problem and self.mode != GameMode.PRACTICE
         self.ctrl["hint"].enabled = self._hint_allowed()
         if self.ai is not None and self.ai.hint_pending and self.pending != "hint":
             self.ctrl["hint"].text = "Hint..."
@@ -565,10 +592,11 @@ class GameScreen(Screen):
         if active:
             pulse = 0.5 + 0.5 * math.sin(self.board.t * 4)
             pygame.draw.circle(surface, lerp_color(Colors.SUCCESS, (255, 255, 255), pulse * 0.4),
-                               (rect.right - 118, rect.y + 20), 5)
-        draw_text(surface, GameClock.fmt(self.clock.elapsed[color]), get_font(22, True),
-                  Colors.TEXT_PRIMARY if active else Colors.TEXT_SECONDARY, (rect.right - 14, rect.y + 20),
-                  anchor="midright")
+                               (rect.right - (22 if self.mode == GameMode.PRACTICE else 118), rect.y + 20), 5)
+        if self.mode != GameMode.PRACTICE:
+            draw_text(surface, GameClock.fmt(self.clock.elapsed[color]), get_font(22, True),
+                      Colors.TEXT_PRIMARY if active else Colors.TEXT_SECONDARY, (rect.right - 14, rect.y + 20),
+                      anchor="midright")
         # bidak yang dimakan
         x = rect.x + 14
         y = rect.y + 56
@@ -603,6 +631,8 @@ class GameScreen(Screen):
         else:
             color, line1 = Colors.TEXT_PRIMARY, f"{color_name(st.turn)} to move"
             line2 = f"Move {self.game.board.fullmove_number}"
+        if self.mode == GameMode.PRACTICE and not st.over:
+            line2 += f" \u00b7 {self.game.board.legal_moves.count()} legal moves"
         draw_text(surface, line1, get_font(21, True), color, (rect.x + 4, rect.y + 2))
         draw_text(surface, line2, get_font(14), Colors.TEXT_SECONDARY, (rect.x + 4, rect.y + 29))
 

@@ -6,7 +6,7 @@ import pygame
 
 from core.ai_engine import EngineProbe
 from core.constants import Colors
-from core.difficulty import DIFFICULTY_LEVELS, DIFFICULTY_ORDER, MAX_DEPTH, MAX_MOVETIME, MAX_SKILL
+from core.difficulty import DIFFICULTY_LEVELS, DIFFICULTY_ORDER, elo_text
 from core.game_state import GameMode
 from ui.chess_board import PieceSet
 from ui.components import (Button, clamp, draw_glass_panel, draw_soft_shadow, draw_text, ease_in_out,
@@ -114,7 +114,7 @@ class PlaySetupScreen(Screen):
             self.diff_rects[key] = pr
             self._draw_pill(surface, pr, key, key == current, p)
         lv = DIFFICULTY_LEVELS.get(current, DIFFICULTY_LEVELS["intermediate"])
-        info = f'{lv["description"]}  Skill {lv["skill_level"]}/{MAX_SKILL}, depth {lv["depth"]}, {lv["movetime"]:g} s per langkah.'
+        info = f'{lv["description"]}  Perkiraan kekuatan {elo_text(lv)}.'
         from ui.components import wrap_text
         for i, line in enumerate(wrap_text(info, get_font(14), iw)[:2]):
             draw_text(surface, line, get_font(14), Colors.TEXT_SECONDARY, (x, y + 78 + i * 19), alpha=255 * p)

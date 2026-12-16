@@ -24,10 +24,12 @@ class FakeEngine:
         self.cancels = 0
         self.inject_error: str | None = None
 
-    def request(self, kind, board, skill=20, depth=None, movetime=None):
+    def request(self, kind, board, skill=20, depth=None, movetime=None, multipv=1, temperature=None,
+                random_prob=0.0):
         self._token += 1
         self.requests.append({"kind": kind, "fen": board.fen(), "skill": skill, "depth": depth,
-                              "movetime": movetime, "token": self._token})
+                              "movetime": movetime, "multipv": multipv, "temperature": temperature,
+                              "random_prob": random_prob, "token": self._token})
         if self.inject_error:
             res = EngineResult(kind, self._token, error=self.inject_error)
         else:

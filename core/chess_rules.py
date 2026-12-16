@@ -84,3 +84,33 @@ def eval_fraction(board: chess.Board, status: GameStatus) -> float:
         return 0.5 if status.winner is None else (1.0 if status.winner == chess.WHITE else 0.0)
     w, b = material(board)
     return 1.0 / (1.0 + math.exp(-(w - b) / 3.0))
+
+
+def validate_fen(text: str) -> tuple[bool, str, str | None]:
+    """Validasi FEN dari pengguna. Mengembalikan (ok, pesan, fen_ternormalisasi).
+    Teks kosong = posisi awal standar. FEN yang hanya berisi penempatan bidak dilengkapi otomatis."""
+    text = (text or "").strip()
+    if not text:
+        return True, "Posisi awal standar", None
+    parts = text.split()
+    if len(parts) == 1:
+        text = f"{parts[0]} w - - 0 1"
+    try:
+        board = chess.Board(text)
+    except ValueError:
+        return False, "Format FEN tidak valid. Contoh: 8/8/8/4k3/8/8/4P3/4K3 w - - 0 1", None
+    if not board.is_valid():
+        flags = board.status()
+        if flags & (chess.STATUS_NO_WHITE_KING | chess.STATUS_NO_BLACK_KING | chess.STATUS_TOO_MANY_KINGS):
+            why = "setiap pihak harus punya tepat satu raja"
+        elif flags & chess.STATUS_PAWNS_ON_BACKRANK:
+            why = "pion tidak boleh berada di baris pertama/terakhir"
+        elif flags & chess.STATUS_OPPOSITE_CHECK:
+            why = "raja pihak yang tidak jalan sedang terkena skak"
+        else:
+            why = "jumlah bidak atau hak rokade tidak masuk akal"
+        return False, f"Posisi tidak valid: {why}.", None
+    if board.is_game_over():
+        return True, "Posisi ini sudah berakhir (skakmat/seri), cocok untuk melihat tampilan hasil.", board.fen()
+    moves = board.legal_moves.count()
+    return True, f"{color_name(board.turn)} to move \u00b7 {moves} langkah legal", board.fen()
