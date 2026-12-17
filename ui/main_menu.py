@@ -20,12 +20,12 @@ class MainMenu(Screen):
         self.art = PieceArt()
         go = self.app.go_to
         self.buttons = [
-            Button("Play vs AI", lambda: go("play_setup"), primary=True),
-            Button("Local Multiplayer", lambda: go("local_setup")),
-            Button("Difficulty", lambda: go("difficulty")),
-            Button("Game History", lambda: go("history")),
-            Button("Settings", lambda: go("settings")),
-            Button("Exit", self.app.quit_with_fade),
+            Button("Lawan AI", lambda: go("play_setup"), primary=True),
+            Button("Lawan Teman", lambda: go("local_setup")),
+            Button("Tingkatan", lambda: go("difficulty")),
+            Button("Riwayat", lambda: go("history")),
+            Button("Pengaturan", lambda: go("settings")),
+            Button("Keluar", self.app.quit_with_fade),
         ]
         self._layout_size = None
 
