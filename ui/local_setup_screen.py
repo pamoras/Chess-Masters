@@ -54,6 +54,9 @@ class LocalSetupScreen(Screen):
         for b in self._buttons:
             b.reset()
 
+    def on_settings_changed(self):
+        self.pieces = PieceSet(self.app.settings.get("piece_theme"))
+
     # ------------------------------------------------------------- actions
     @property
     def can_start(self) -> bool:

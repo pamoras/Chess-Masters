@@ -9,7 +9,7 @@ Aplikasi catur desktop offline (Python + Pygame + python-chess + Stockfish).
 - [x] Tahap 4: animasi perpindahan, capture, check, castling, promosi, dan overlay hasil
 - [x] Tahap 5: Stockfish AI, 4 tingkat kesulitan, thinking indicator, evaluasi & hint
 - [x] Tahap 6: Local Multiplayer & Practice Mode
-- [ ] Tahap 7: Game History, SQLite, Settings
+- [x] Tahap 7: Game History (SQLite), Settings lengkap, efek suara
 - [ ] Tahap 8: pengujian & perbaikan
 
 ## Instalasi (Windows)
@@ -52,7 +52,6 @@ python -m pytest tests
 - `ESC`: kembali ke menu dari sub-layar. `F11`: fullscreen.
 - Difficulty: klik kartu atau panah kiri/kanan; pilihan tersimpan otomatis ke `config/settings.json`.
 - Window bisa di-resize (min 1000x640).
-- Game History dan Settings masih layar placeholder sampai tahapnya dibangun.
 
 ## Papan catur (Tahap 3)
 Menu **Local Multiplayer** membuka layar *Local Games* dengan dua mode (lihat bagian Local & Practice di bawah).
@@ -77,6 +76,33 @@ jadi langkah berikutnya, Undo, atau New Game tidak pernah menunggu animasi.
 - Undo/Redo dianimasikan mundur/maju (bidak termakan muncul kembali dengan fade-in).
 - Hasil permainan: overlay muncul setelah animasi terakhir selesai, dengan efek blur + fade.
 - Matikan semua animasi lewat `"animation": false` di `config/settings.json` (toggle di layar Settings pada Tahap 7).
+
+## Game History, Settings, dan Suara (Tahap 7)
+**Penyimpanan otomatis.** Setiap permainan (vs AI, Local, Practice) disimpan ke SQLite (`data/chessmaster.db`, dibuat otomatis)
+setelah *setiap* langkah, undo/redo, atau resign. Yang tersimpan: mode, nama pemain, tingkat kesulitan AI, hasil, waktu mulai dan
+selesai, daftar langkah (UCI + SAN), PGN, FEN akhir, dan waktu jam. Permainan tanpa langkah tidak disimpan. Jika database rusak,
+file lama diamankan sebagai `chessmaster.db.corrupt-<waktu>` dan database baru dibuat; jika tidak bisa dibuka sama sekali, game
+tetap jalan tanpa riwayat.
+
+**Game History** (menu utama): daftar terbaru dulu, filter All / vs AI / Local / Practice, cari nama pemain, pratinjau papan,
+statistik menang/kalah/seri melawan AI.
+- **Review**: putar ulang langkah demi langkah (tombol `|< < > >|`, panah kiri/kanan, `Home`/`End`, klik langkah di daftar,
+  `Space` untuk autoplay, `F` flip). Dianimasikan bila Animations aktif.
+- **Continue Game**: melanjutkan permainan yang belum selesai pada baris yang sama (nama, warna, level AI, jam, dan posisi
+  awal FEN ikut dipulihkan).
+- **Export PGN**: menulis file ke folder `exports/`. **Delete** dan **Clear All** meminta konfirmasi (klik dua kali).
+
+**Settings** (menu utama, atau tombol Settings di dalam permainan lalu kembali ke permainan yang sama): Player name, AI difficulty,
+Board orientation, Animations, Auto-flip, Board theme (Classic/Midnight/Walnut), Piece theme (Classic/Modern), Fullscreen,
+Resolution, Sound, lokasi Stockfish, hapus riwayat, dan reset ke default. Semua langsung diterapkan dan disimpan ke
+`config/settings.json`.
+
+**Efek suara**: langkah, capture, rokade, promosi, check, checkmate, klik tombol, kemenangan, kekalahan, seri, dan langkah ilegal.
+Suara dibuat dengan sintesis (tanpa file dari luar) dan disimpan di `assets/sounds/*.wav`; Anda boleh mengganti file mana pun
+dengan suara sendiri (WAV 16-bit), atau membuat ulang semuanya dengan `python tools/generate_sounds.py`. Tanpa perangkat audio,
+game berjalan tanpa suara.
+
+Saran `.gitignore`: `data/`, `exports/`, `engine/*.exe`, `__pycache__/`, `.venv/`.
 
 ## Local Multiplayer & Practice Mode (Tahap 6)
 Menu **Local Multiplayer** membuka layar setup dengan dua mode:

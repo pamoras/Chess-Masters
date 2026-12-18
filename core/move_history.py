@@ -6,10 +6,9 @@ import chess
 from core.chess_game import ChessGame
 
 
-def format_rows(game: ChessGame) -> list[tuple[int, str | None, str | None]]:
-    """[(nomor, san_putih, san_hitam), ...]. Mendukung posisi awal dengan giliran hitam."""
-    start = chess.Board(game.start_fen)
-    sans = game.san_list()
+def rows_from_sans(start_fen: str, sans: list[str]) -> list[tuple[int, str | None, str | None]]:
+    """[(nomor, san_putih, san_hitam), ...] dari daftar SAN. Mendukung posisi awal dengan giliran hitam."""
+    start = chess.Board(start_fen)
     rows: list[tuple[int, str | None, str | None]] = []
     number = start.fullmove_number
     i = 0
@@ -21,6 +20,16 @@ def format_rows(game: ChessGame) -> list[tuple[int, str | None, str | None]]:
         i += 2
         number += 1
     return rows
+
+
+def ply_cell(start_fen: str, ply_index: int) -> tuple[int, int]:
+    """(indeks baris, kolom 0=putih/1=hitam) untuk langkah ke-`ply_index` (0 = langkah pertama)."""
+    offset = 1 if chess.Board(start_fen).turn == chess.BLACK else 0
+    return (ply_index + offset) // 2, (ply_index + offset) % 2
+
+
+def format_rows(game: ChessGame) -> list[tuple[int, str | None, str | None]]:
+    return rows_from_sans(game.start_fen, game.san_list())
 
 
 def last_ply_position(game: ChessGame) -> tuple[int, int] | None:

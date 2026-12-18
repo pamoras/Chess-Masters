@@ -4,16 +4,19 @@ from __future__ import annotations
 import logging
 import math
 import random
+import sqlite3
 
 import chess
 import pygame
 
 from animations.piece_animation import build_sequence_animations
+from audio.sound_manager import sfx
 from core.ai_controller import AIController
 from core.chess_game import ChessGame
 from core.chess_rules import color_name, eval_fraction
 from core.constants import Colors
 from core.difficulty import get_level
+from database.game_repository import GameRecord, GameRepository
 from core.game_state import GameClock, GameMode, PlayerInfo
 from core.move_history import format_rows, last_ply_position
 from ui.chess_board import ChessBoard
@@ -40,6 +43,7 @@ class GameScreen(Screen):
         self.board = ChessBoard(self.game, self._on_board_move,
                                 piece_theme=app.settings.get("piece_theme"),
                                 board_theme=app.settings.get("board_theme"))
+        self.board.on_illegal = lambda: sfx.play("illegal")
         self.hscroll = 0.0
         self.hscroll_target = 0.0
         self.eval_shown = 0.5
@@ -58,6 +62,10 @@ class GameScreen(Screen):
         self.engine_problem: str | None = None
         self._base_white, self._base_black = "Player 1", "Player 2"
         self._start_fen: str | None = None
+        self.record_id: int | None = None
+        self.difficulty = app.settings.get("ai_difficulty")
+        self._result_sound_played = False
+        self._result_sound_wait = 0.0
         self.auto_flip = False
         self._flip_target: bool | None = None
         self._flip_wait = 0.0
@@ -76,12 +84,11 @@ class GameScreen(Screen):
             "flip": Button("Flip Board", self.board_flip, font_size=16),
             "hint": Button("Hint", self.hint, font_size=16),
             "resign": Button("Resign", g("resign", self.resign), font_size=16),
-            "settings": Button("Settings", lambda: None, font_size=16),
+            "settings": Button("Settings", self.open_settings, font_size=16),
         }
         self.labels = {k: b.text for k, b in self.ctrl.items()}
         self.labels["menu"] = "Menu"
         self.btn_menu_label = "Menu"
-        self.ctrl["settings"].enabled = False  # aktif di Tahap 7
         self.over_new = Button("New Game", lambda: self.new_game(), primary=True, font_size=18)
         self.over_view = Button("View Board", self._dismiss_overlay, font_size=18)
         self.prob_cfg = Button("Engine Settings", self._open_engine_settings, primary=True, font_size=18)
@@ -120,9 +127,10 @@ class GameScreen(Screen):
 
     def _sync_engine(self) -> None:
         if self.ai is not None and not self.engine_problem:
-            self.ai.sync(self.game, self.ai_color, self.app.settings.get("ai_difficulty"))
+            self.ai.sync(self.game, self.ai_color, self.difficulty)
 
     def _resolve_ai_sides(self) -> None:
+        self.difficulty = self.app.settings.get("ai_difficulty")
         choice = self.side_choice
         self.human_color = (chess.WHITE if choice == "white" else chess.BLACK if choice == "black"
                             else random.choice([chess.WHITE, chess.BLACK]))
@@ -137,7 +145,7 @@ class GameScreen(Screen):
         if self.mode != GameMode.AI:
             return
         ai = self.players[self.ai_color]
-        label = get_level(self.app.settings.get("ai_difficulty"))["label"]
+        label = get_level(self.difficulty)["label"]
         engine_name = self.ai.engine.name if self.ai and self.ai.engine.name else "Stockfish"
         ai.name = engine_name
         ai.subtitle = f"{color_name(self.ai_color)} \u00b7 AI {label}"
@@ -165,6 +173,7 @@ class GameScreen(Screen):
 
     # ---------------------------------------------------------- game actions
     def new_game(self):
+        self._finalize_session()
         self.game.reset(self._start_fen)
         self.clock.reset()
         if self.mode == GameMode.AI:
@@ -182,6 +191,7 @@ class GameScreen(Screen):
         self._sync_engine()
 
     def restart(self):
+        self._finalize_session()
         self.game.reset(self._start_fen)
         self.clock.reset()
         self._reset_view()
@@ -195,6 +205,8 @@ class GameScreen(Screen):
             self.ai.reset()
         self._blur = None
         self.over_wait = 0.0
+        self._result_sound_played = False
+        self._result_sound_wait = 0.0
         self.overlay_dismissed = False
         self.overlay_t = 0.0
         self._was_over = False
@@ -231,6 +243,7 @@ class GameScreen(Screen):
             self._restore_clock()
             self._after_change()
             self._animate(recs, reverse=True)
+            sfx.play("move")
 
     def redo(self):
         n = self._redo_plies()
@@ -239,6 +252,7 @@ class GameScreen(Screen):
             self._restore_clock()
             self._after_change()
             self._animate(recs, reverse=False)
+            sfx.play("move")
 
     def _animate(self, recs, reverse: bool = False):
         """Mainkan animasi untuk langkah yang SUDAH diterapkan ke game (visual saja)."""
@@ -295,6 +309,7 @@ class GameScreen(Screen):
         self.board.flip()
 
     def _to_menu(self):
+        self._finalize_session()
         self.app.go_to("main_menu")
 
     def _on_board_move(self, move: chess.Move):
@@ -305,6 +320,7 @@ class GameScreen(Screen):
         rec.clock = self.clock.snapshot()
         self._after_change()
         self._animate(rec, reverse=False)
+        self._play_move_sound(rec)
 
     def _after_change(self):
         self.board.cancel_all()
@@ -313,9 +329,122 @@ class GameScreen(Screen):
             self.overlay_t = 0.0
             self.over_wait = 0.0
             self._blur = None
+        if not self.game.is_over:
+            self._result_sound_played = False
+            self._result_sound_wait = 0.0
         self._scroll_history_to_end()
         self._schedule_auto_flip()
+        self._persist()
         self._sync_engine()
+
+    # ------------------------------------------------------------ suara
+    def _play_move_sound(self, rec) -> None:
+        st = self.game.status
+        if st.reason == "checkmate":
+            name = "checkmate"
+        elif st.in_check:
+            name = "check"
+        elif rec.promotion is not None:
+            name = "promote"
+        elif rec.rook_move:
+            name = "castle"
+        elif rec.captured is not None:
+            name = "capture"
+        else:
+            name = "move"
+        sfx.play(name)
+
+    def _result_sound_name(self) -> str:
+        st = self.game.status
+        if st.winner is None:
+            return "draw"
+        if self.mode == GameMode.AI:
+            return "victory" if st.winner == self.human_color else "defeat"
+        return "victory"
+
+    # ------------------------------------------------- penyimpanan (SQLite)
+    def _difficulty_label(self) -> str | None:
+        if self.mode != GameMode.AI:
+            return None
+        lv = get_level(self.difficulty)
+        return f"{lv['label']} (~{lv['elo']})"
+
+    def _persist(self) -> None:
+        """Simpan otomatis setelah setiap perubahan. Permainan tanpa langkah tidak disimpan."""
+        repo = getattr(self.app, "repo", None)
+        if repo is None or not self.game.history:
+            return
+        try:
+            if self.record_id is None:
+                human = None
+                if self.mode == GameMode.AI:
+                    human = "white" if self.human_color == chess.WHITE else "black"
+                player = (self.players[self.human_color].name if self.mode == GameMode.AI
+                          else self.players[chess.WHITE].name if self.mode == GameMode.LOCAL else None)
+                self.record_id = repo.create(
+                    self.mode, self.players[chess.WHITE].name, self.players[chess.BLACK].name, self.game.start_fen,
+                    player_name=player, human_color=human,
+                    ai_difficulty=self.difficulty if self.mode == GameMode.AI else None)
+            repo.save_state(self.record_id, self.game, self.clock.elapsed[chess.WHITE],
+                            self.clock.elapsed[chess.BLACK], self._difficulty_label())
+        except sqlite3.Error as exc:
+            log.error("Gagal menyimpan permainan: %s. Penyimpanan dimatikan untuk sesi ini.", exc)
+            self.app.repo = None
+
+    def _finalize_session(self) -> None:
+        """Dipanggil saat meninggalkan permainan: hapus record kosong (mis. semua langkah di-undo)."""
+        rid, repo = self.record_id, getattr(self.app, "repo", None)
+        if rid is not None and repo is not None and not self.game.history:
+            try:
+                repo.delete(rid)
+            except sqlite3.Error:
+                pass
+        self.record_id = None
+
+    def load_record(self, rec: GameRecord) -> None:
+        """Lanjutkan permainan tersimpan (dipakai Game History/Review). Mengangkat ValueError bila data rusak."""
+        GameRepository.to_game(rec)                       # validasi dulu sebelum mengubah state layar
+        self._finalize_session()
+        self.mode = rec.mode
+        self.side_choice = rec.human_color or "white"
+        self._start_fen = rec.start_fen if rec.mode == GameMode.PRACTICE else None
+        self._base_white, self._base_black = rec.white_name, rec.black_name
+        self.auto_flip = bool(self.app.settings.get("auto_flip")) and rec.mode == GameMode.LOCAL
+        self._attach_engine()
+        self.game.reset(rec.start_fen)
+        for uci in rec.moves_uci:
+            self.game.push(chess.Move.from_uci(uci)).clock = (rec.white_secs, rec.black_secs)
+        self.clock.reset()
+        self.clock.restore((rec.white_secs, rec.black_secs))
+        if rec.mode == GameMode.AI:
+            self.human_color = chess.WHITE if rec.human_color == "white" else chess.BLACK
+            self.difficulty = rec.ai_difficulty or self.app.settings.get("ai_difficulty")
+            self.players[self.human_color] = PlayerInfo(rec.player_name or "You",
+                                                        subtitle=f"{color_name(self.human_color)} \u00b7 You")
+            self.players[not self.human_color] = PlayerInfo("Stockfish", True, subtitle="")
+            self._refresh_ai_names()
+            self.board.flipped = self.human_color == chess.BLACK
+        else:
+            practice = rec.mode == GameMode.PRACTICE
+            self.players[chess.WHITE] = PlayerInfo("White" if practice else rec.white_name,
+                                                   subtitle="Practice" if practice else "White")
+            self.players[chess.BLACK] = PlayerInfo("Black" if practice else rec.black_name,
+                                                   subtitle="Practice" if practice else "Black")
+            self.board.flipped = self.app.settings.get("board_orientation") == "black"
+            if self.auto_flip:
+                self.board.flipped = self.game.turn == chess.BLACK
+        self._reset_view()
+        self.record_id = rec.id
+        self._scroll_history_to_end()
+        self._sync_engine()
+
+    def open_settings(self) -> None:
+        self.app.open_settings("game")
+
+    def on_settings_changed(self) -> None:
+        s = self.app.settings
+        self.board.set_themes(s.get("piece_theme"), s.get("board_theme"))
+        self.board.animator.enabled = bool(s.get("animation"))
 
     def _schedule_auto_flip(self) -> None:
         """Local Multiplayer + auto-flip: papan menghadap pemain yang akan melangkah (setelah animasi selesai)."""
@@ -410,6 +539,8 @@ class GameScreen(Screen):
         return format_rows(self.game)
 
     def _max_scroll(self) -> float:
+        if not hasattr(self, "history_rect"):          # layar belum pernah digambar (mis. Continue dari History)
+            self._layout(self.app.screen.get_size())
         view_h = self.history_rect.h - 30
         return max(0.0, len(self._rows()) * ROW_H + 8 - view_h)
 
@@ -461,6 +592,12 @@ class GameScreen(Screen):
                     self.board.hint = (payload.from_square, payload.to_square)
                 elif kind == "error":
                     self._engine_failed(payload)
+
+        if self.overlay_active and self.overlay_t > 0 and not self._result_sound_played:
+            self._result_sound_wait += dt          # jeda agar tidak menumpuk dengan suara checkmate/langkah
+            if self._result_sound_wait >= 0.6:
+                self._result_sound_played = True
+                sfx.play(self._result_sound_name())
 
         # overlay hasil menunggu animasi langkah terakhir selesai, lalu fade-in
         if self.overlay_active:

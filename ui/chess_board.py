@@ -89,6 +89,7 @@ class ChessBoard:
         self._deselect_on_release = False
         self.hover_sq: int | None = None
         self.hint: tuple[int, int] | None = None   # (dari, ke) saran langkah dari engine
+        self.on_illegal = None                     # dipanggil saat bidak dilepas di kotak yang tidak legal
         self.show_san = False                      # Practice Mode: tooltip notasi SAN di kotak tujuan
 
         self.promotion: dict | None = None
@@ -117,6 +118,14 @@ class ChessBoard:
         f = 7 - col if self.flipped else col
         r = row if self.flipped else 7 - row
         return chess.square(f, r)
+
+    def set_themes(self, piece_theme: str | None = None, board_theme: str | None = None) -> None:
+        """Ganti tema bidak/papan saat game berjalan."""
+        if piece_theme is not None:
+            self.pieces = PieceSet(piece_theme)
+        if board_theme is not None:
+            self.theme = BOARD_THEMES.get(board_theme, BOARD_THEMES["classic"])
+        self._surf_cache.clear()
 
     def flip(self) -> None:
         self.flipped = not self.flipped
@@ -212,6 +221,8 @@ class ChessBoard:
             dst = self.pos_to_square(pos)
             if dst is not None and dst != src and dst in self.targets:
                 self._attempt(src, dst)
+            elif dst is not None and dst != src and self.on_illegal:
+                self.on_illegal()
         elif deselect:
             self.clear_selection()
         return True

@@ -6,6 +6,7 @@ from functools import lru_cache
 
 import pygame
 
+from audio.sound_manager import sfx
 from core.constants import Colors
 
 FONT_STACK = "segoeui,helveticaneue,inter,arial,dejavusans"
@@ -175,6 +176,7 @@ class Button:
         self.press = 1.0
         self.ripples.append([self.rect.w / 2, self.rect.h / 2, 0.0])
         if self.enabled:
+            sfx.play("click")
             self.callback()
 
     def update(self, dt: float, mouse_pos) -> None:
@@ -197,6 +199,7 @@ class Button:
             was_pressed = self.pressed
             self.pressed = False
             if was_pressed and self.rect.collidepoint(event.pos):
+                sfx.play("click")
                 self.callback()
                 return True
         return False
@@ -445,6 +448,7 @@ class Toggle:
     def handle_event(self, event) -> bool:
         if event.type == pygame.MOUSEBUTTONUP and event.button == 1 and self.rect.collidepoint(event.pos):
             self.value = not self.value
+            sfx.play("click")
             if self.on_change:
                 self.on_change(self.value)
             return True
