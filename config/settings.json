@@ -10,6 +10,8 @@
   ],
   "ai_difficulty": "beginner",
   "player_name": "Player",
+  "player2_name": "Player 2",
+  "auto_flip": false,
   "board_orientation": "white",
   "stockfish_path": ""
 }
